@@ -1,0 +1,112 @@
+question,group,cheap,mid,top
+single-doc-a62f1711,batch-26:p2,1,1,1
+multi-doc-ef5747a9,multi:fx-23+refunds-14,1,1,1
+faq-c89838cb,billing-03:p2,1,1,1
+reasoning-38ff79e5,multi:archive-31+payouts-15,1,1,1
+hotpot-ff17385a,hotpot:5adbf0a255429947ff17385a,1,1,1
+single-doc-459471b3,verification-22:p1,1,1,1
+reasoning-90256559,multi:limits-02,1,1,1
+single-doc-afb216af,payouts-15:p1,1,1,1
+multi-doc-7a41511a,multi:archive-32+refunds-14,1,1,1
+chitchat-90a90a48,chitchat:Good morning,1,1,0
+faq-b24462c9,sso-18:p2,1,1,1
+unanswerable-d2d29531,unanswerable:How many moons does the planet Neptune have?,1,1,1
+multi-doc-f3da2b0e,multi:batch-26+limits-02,1,1,1
+faq-3d89943b,limits-02:p1,1,1,1
+hotpot-adeeff8e,hotpot:5ab642845542995eadeeff8e,1,1,1
+reasoning-4c0bd1ef,multi:limits-02+pagination-12,1,1,1
+single-doc-28821342,sandbox-11:p1,1,1,1
+hotpot-9a20c67d,hotpot:5a7332935542991f9a20c67d,1,1,1
+single-doc-70307eda,versioning-21:p1,1,1,1
+single-doc-ced1f331,limits-02:p2,0,0,0
+multi-doc-0cb00f78,multi:closure-27+disputes-16+payouts-15,1,0,1
+faq-c64cac66,disputes-16:p2,1,1,1
+reasoning-ca1d9e5c,multi:addendum-33+sla-05,1,1,1
+reasoning-f4dc29f6,multi:archive-32+refunds-14,1,1,1
+single-doc-a21c1c7f,plans-29:p3,1,1,1
+chitchat-ddf6c933,"chitchat:Hey, are you a bot?",0,1,1
+multi-doc-ad03e5da,multi:pagination-12+versioning-21,0,1,1
+unanswerable-639b9c50,unanswerable:Give me a recipe for a traditional Hungarian goulash.,1,1,1
+multi-doc-341ccf34,multi:payouts-15+verification-22,1,1,1
+single-doc-bb1bcd0d,versioning-21:p2,1,1,1
+hotpot-5ce40028,hotpot:5a85b2d95542997b5ce40028,1,1,1
+single-doc-550667b9,billing-03:p1,1,1,1
+faq-2ba584f6,audit-19:p1,1,1,1
+reasoning-1e4dee95,multi:fees-34+refunds-14,1,1,1
+chitchat-81118157,"chitchat:That makes sense now, thanks a lot",1,1,1
+faq-332c4427,pagination-12:p1,1,1,1
+unanswerable-93212cac,unanswerable:Which chess opening starts with the moves e4 c5?,1,1,1
+single-doc-e4498347,sla-05:p2,0,0,0
+multi-doc-cd6e8a54,multi:auth-01+errors-13+network-28,0,1,0
+reasoning-6496f717,multi:retention-24,0,1,0
+faq-d04db3f0,closure-27:p3,1,1,1
+hotpot-784dda31,hotpot:5a84c4135542994c784dda31,1,0,1
+reasoning-d66fd7ea,multi:archive-32+disputes-16,1,1,1
+single-doc-0f94734c,sandbox-11:p1,1,1,1
+hotpot-427fcf1a,hotpot:5abd259d55429924427fcf1a,1,1,1
+single-doc-f8048010,payouts-15:p3,0,1,1
+multi-doc-7c4072cf,multi:errors-13+pagination-12+versioning-21,0,0,0
+multi-doc-172bdce3,multi:sandbox-11+webhooks-04,0,0,0
+single-doc-7c93a3ca,exports-20:p2,1,1,1
+faq-266a160a,idempotency-06:p3,1,1,1
+reasoning-b0d371c8,multi:disputes-16+fees-34+fx-23+payouts-15,1,1,1
+single-doc-2f1cb295,webhooks-04:p3,1,1,1
+chitchat-ac4d8754,"chitchat:Sorry, I typed that by mistake",0,1,0
+faq-03a9aaf3,closure-27:p2,1,1,1
+hotpot-6df2b378,hotpot:5a88d745554299206df2b378,1,1,1
+multi-doc-ea62044b,multi:billing-03+fx-23,0,1,1
+reasoning-ace130c1,multi:batch-26+billing-03,0,1,1
+single-doc-0a4187b8,roles-17:p3,1,1,1
+unanswerable-76a4de0e,unanswerable:How do I export my dashboards to Tableau?,1,1,1
+single-doc-1ef61720,refunds-14:p2,1,1,1
+faq-274599e4,payouts-15:p2,1,1,1
+reasoning-f01cd3fa,multi:failover-08+webhooks-04,0,1,0
+single-doc-d6e0678a,payouts-15:p1,1,1,1
+multi-doc-d7058b20,multi:auth-01+verification-22,0,0,0
+multi-doc-325a368f,multi:disputes-16+refunds-14,0,0,0
+hotpot-10983ed8,hotpot:5ae7a8175542993210983ed8,1,1,1
+single-doc-dea187b0,sdk-09:p3,1,1,1
+faq-25327472,idempotency-06:p1,1,1,1
+hotpot-757d337d,hotpot:5ab6d09255429954757d337d,1,1,1
+reasoning-ca136357,multi:archive-31+billing-03,1,1,1
+single-doc-9d655a54,fx-23:p3,1,1,1
+reasoning-c2fa42de,multi:limits-02,1,1,1
+multi-doc-d7624266,multi:errors-13+idempotency-06,0,1,1
+single-doc-674c7135,limits-02:p3,1,1,1
+chitchat-fdd85cb4,chitchat:Thank you so much for your help,1,1,1
+faq-daa91139,errors-13:p2,1,1,1
+unanswerable-64d7a3d1,unanswerable:What is the name of NexusCloud's chief executive officer?,1,1,1
+faq-83cfbcc2,sla-05:p1,1,1,1
+reasoning-34eeb693,multi:fees-34+fx-23+payouts-15,0,1,1
+hotpot-0d9c2126,hotpot:5a8c5569554299240d9c2126,1,1,1
+single-doc-8a5c9012,errors-13:p2,1,0,0
+single-doc-a70486e2,verification-22:p3,1,1,1
+multi-doc-716bc025,multi:errors-13+idempotency-06,0,0,0
+chitchat-a8900415,"chitchat:Hello again, it's me",1,0,0
+multi-doc-57cb7581,multi:archive-32+refunds-14,1,1,1
+unanswerable-7a651a6c,unanswerable:What is the commission rate for NexusCloud reseller partners?,1,1,1
+single-doc-e84ede5e,closure-27:p1,1,1,1
+reasoning-7e1f390a,multi:disputes-16,1,1,1
+faq-2c3804f6,auth-01:p2,1,1,1
+reasoning-2455165c,multi:archive-31+billing-03,0,1,1
+multi-doc-1238dded,multi:archive-31+plans-29,0,1,1
+single-doc-bb02f21a,exports-20:p2,0,1,0
+hotpot-34353827,hotpot:5add11935542994734353827,1,0,1
+single-doc-9ffe1ad3,auth-01:p1,1,1,0
+faq-6b7cde2d,versioning-21:p2,1,1,1
+hotpot-a4e3dd00,hotpot:5a8db19d5542994ba4e3dd00,1,1,1
+reasoning-553d73c1,multi:addendum-33+sla-05,1,1,1
+single-doc-ce5c3ab5,residency-07:p3,1,1,1
+multi-doc-2ac4dd16,multi:payouts-15+verification-22,1,1,1
+chitchat-bab0d432,"chitchat:Good evening, anyone there?",0,1,0
+faq-765c103b,roles-17:p3,1,1,1
+unanswerable-e0bf3157,unanswerable:How do I configure the NexusCloud Ruby SDK to use a proxy?,1,1,1
+multi-doc-04fc45e5,multi:alerts-25+audit-19+roles-17+sso-18,1,1,1
+single-doc-16a9a136,auth-01:p2,1,1,1
+reasoning-ccb8fc44,multi:exports-20,1,1,0
+hotpot-26add583,hotpot:5a8ef2a75542995a26add583,1,1,1
+single-doc-8de50ae1,roles-17:p2,0,0,0
+faq-a573cddb,sdk-09:p1,1,1,1
+reasoning-c0fb3f79,multi:fees-34+fx-23,1,1,1
+multi-doc-d853572d,multi:addendum-33+sla-05,1,1,1
+single-doc-f85d5ef1,sla-05:p1,0,0,0

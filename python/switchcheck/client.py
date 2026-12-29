@@ -1,0 +1,131 @@
+"""Ask a model one question over HTTP. Every host here speaks the same chat format."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from datetime import UTC, datetime
+from typing import Any
+
+from switchcheck.plan import Model, Plan
+from switchcheck.problem import Problem
+from switchcheck.store import Answer
+
+TIMEOUT = 120.0
+# These hosts replaced `max_tokens` with a new name. The others still use the old one.
+RENAMED_LIMIT = {"cerebras", "groq", "openai"}
+
+
+class CallError(Exception):
+    """A call that brought no answer. `status` is None if the host never replied."""
+
+    def __init__(self, message: str, status: int | None = None, wait: float | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.wait = wait  # How many seconds the host asks for
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Following one could hand the API key to another host."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirects)
+
+
+def api_key(model: Model) -> str | None:
+    key = os.environ.get(model.key_name, "").strip()
+    if not key and not model.local:
+        raise Problem(f"set {model.key_name} in your environment to use {model.name}")
+    return key or None
+
+
+def ask(plan: Plan, side: str, prompt: str) -> Answer:
+    model = plan.models[side]
+    limit = "max_completion_tokens" if model.host in RENAMED_LIMIT else "max_tokens"
+    body: dict[str, Any] = {
+        "model": model.id,
+        "messages": [{"role": "user", "content": prompt}],
+        limit: plan.max_tokens,
+    }
+    if plan.temperature is not None:
+        body["temperature"] = plan.temperature
+    # Some hosts turn away Python's default user agent.
+    headers = {"Content-Type": "application/json", "User-Agent": "switchcheck"}
+    if key := api_key(model):
+        headers["Authorization"] = f"Bearer {key}"
+    request = urllib.request.Request(
+        f"{model.url}/chat/completions", json.dumps(body).encode(), headers
+    )
+    asked_at = datetime.now(UTC).isoformat(timespec="seconds")
+    started = time.monotonic()
+    reply = _send(request)
+    seconds = round(time.monotonic() - started, 3)
+    try:
+        choice = reply["choices"][0]
+        text = choice["message"].get("content") or ""
+        usage = reply.get("usage") or {}
+        return Answer(
+            key=plan.key(side, prompt),
+            model=model.name,
+            text=text,
+            finish=choice.get("finish_reason"),
+            prompt_tokens=int(usage.get("prompt_tokens") or estimate_tokens(prompt)),
+            completion_tokens=int(usage.get("completion_tokens") or estimate_tokens(text)),
+            seconds=seconds,
+            model_id=reply.get("model"),
+            fingerprint=reply.get("system_fingerprint"),
+            asked_at=asked_at,
+        )
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
+        raise CallError(f"unexpected reply: {json.dumps(reply)[:200]}", 502) from error
+
+
+def _send(request: urllib.request.Request) -> Any:
+    try:
+        with _opener.open(request, timeout=TIMEOUT) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        with error:
+            detail = _detail(error)
+        raise CallError(detail, error.code, _seconds(error.headers.get("Retry-After"))) from error
+    except TimeoutError as error:
+        raise CallError(f"no answer in {TIMEOUT:.0f} seconds", 504) from error
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, TimeoutError):
+            raise CallError("timed out while connecting") from error
+        raise CallError(f"cannot reach the host: {error.reason}") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise CallError(f"the connection broke: {error}") from error
+    except ValueError as error:
+        raise CallError("the reply is not JSON", 502) from error
+
+
+def _detail(error: urllib.error.HTTPError) -> str:
+    try:
+        text = error.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException):
+        text = ""
+    try:
+        text = str(json.loads(text)["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        pass
+    return f"HTTP {error.code}: {' '.join(text.split())[:300] or error.reason}"
+
+
+def _seconds(header: str | None) -> float | None:
+    try:
+        return max(0.0, float(header or ""))
+    except ValueError:
+        return None
+
+
+def estimate_tokens(text: str) -> int:
+    """About 4 characters each, for hosts that do not say and for costs before the first call."""
+    return max(1, round(len(text) / 4))

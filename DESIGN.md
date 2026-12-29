@@ -1,0 +1,309 @@
+# Design: model-switch checker
+
+**Status: steps 1 and 2 of the [build order](#build-order) are built: the verdict maths in Rust, and the `verdict` command for results you already have. The rest is still design.** Written 29 December 2026. `switchcheck` is a working name.
+
+You give it your own questions, the model you use now and a model you are considering. It answers **switch**, **don't switch** or **not enough data yet**, and says how likely more questions are to settle it.
+
+## In short
+
+- **You set one number, the bar.** It is how much worse the new model may be ("up to 5 points fewer passes is fine") or how much better it must be ("at least 2 points more").
+- **Python talks to the outside world. Rust decides.** Python calls the models, scores the answers and saves them. Rust turns the scores into a verdict and never touches a network, file or clock.
+- **It asks in small batches and stops by itself** once the verdict is settled.
+- **Checking again after adding questions is safe.** Ordinary tests lose their guarantee when you do that.
+- **"Not enough data yet" will be a common answer.** Small differences take hundreds of questions, so the tool shows the odds before you spend anything.
+
+## What you would see
+
+```text
+NOT ENOUGH DATA YET   gpt-oss-120b → gpt-oss-20b
+
+Your bar        up to 5 points worse is fine
+So far          81.1% → 77.4% passed (-3.7 points), 111 questions on 95 topics
+Both failed     15 of 111 questions
+True change     between -14.9 and +6.9 points
+Cost            45% less per question (Groq list prices, 29 December 2026)
+More questions  250 on new topics: 13% chance of a verdict | 500: 30% | 1,000: 46% | 2,000: 60%
+                about 1,200 for an even chance
+```
+
+These numbers are real. They are the published v1 answers, run through the engine in this folder, and [a test](tests/test_replay.py) replays them. None of v1's three switches to a cheaper model is settled at a 5-point bar. At a 10-point bar, about 105 more questions would give this one an even chance.
+
+`verdict` prints all of this today except the cost, which needs the token counts that `run` will save. It shows the names of the score columns, here `top` and `cheap`.
+
+Four commands:
+
+| Command | Purpose |
+| :--- | :--- |
+| `plan` | Check the inputs, show the odds and the cost, lock the rules |
+| `run` | Ask, score and stop when settled. Safe to kill and rerun |
+| `verdict` | Read saved results, with no model calls. **Built** for a CSV file of old and new scores |
+| `review` | Show the questions where the two models' results differ |
+
+`run` and `verdict` exit with 0 for switch, 10 for don't switch and 20 for not enough data yet. Errors keep 1 and 2, so a crash in CI can never pass for a verdict.
+
+## The rule
+
+Each question gives one **vote**: the new model's score minus the old model's. With pass/fail scoring that is +1, 0 or -1. Questions about the same document share one vote, their average.
+
+The **true change** is what the average vote would be over every question your users could ask.
+
+| Verdict | Meaning |
+| :--- | :--- |
+| Switch | The votes rule out that the new model misses the bar |
+| Don't switch | The votes rule out that it clears the bar |
+| Not enough data yet | Neither is ruled out |
+
+If the new model really misses the bar, the chance that the tool *ever* says "switch" is at most 5%, however often you check. The same holds the other way round. Both rely on a fair sample of questions and sound scoring, which is what [the guards below](#what-would-fool-it) protect.
+
+```text
+for_switch = average, over 48 bet sizes u from 1/96 to 95/96, of
+             the product over all votes of  1 + u * (vote - bar) / (1 + bar)
+for_stay   = the same average of
+             the product over all votes of  1 - u * (vote - bar) / (1 - bar)
+
+switch         when for_switch first reaches 1 / 0.05 = 20
+don't switch   when for_stay   first reaches 20
+```
+
+Think of 48 gamblers who each bet a different share of their money that the new model clears the bar. If it does not, none of them can expect to get richer, so together they reach 20 times their stake at most 1 time in 20. This is the "testing by betting" method of [Waudby-Smith and Ramdas](https://arxiv.org/abs/2010.09686).
+
+**Why not reuse the bootstrap in [comparison.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/eval/comparison.py)?** It suits v2, which looks once at a fixed set of questions. Here people look, add questions and look again. In simulation, with a new model exactly at the bar:
+
+| Method | Wrong "switch" |
+| :--- | ---: |
+| Ordinary 95% interval, rerun every 25 questions up to 2,000 | 20% to 40% |
+| The same, first look at 100 questions, then every 50 | 15% to 16% |
+| This rule, checked after every question up to 5,000 | 4.3% at most |
+
+An ordinary interval also breaks when the models agree. Five identical results give an interval of zero width, so it would say "switch" after five questions. This rule needs 88 at a 5-point bar.
+
+**The price of safety.** In the 5-point case below, half of checks settle by 319 questions. A test that looks only once needs 312. But 1 check in 5 needs more than 622.
+
+## How many questions it takes
+
+Chance of a verdict if the two models are equally good and disagree on 1 question in 8, as top and cheap did in v1:
+
+| Bar | 100 questions | 200 | 300 | 500 | 1,000 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Up to 10 points worse | 58% | 89% | 98% | 100% | 100% |
+| Up to 5 points worse | 16% | 33% | 47% | 70% | 95% |
+| Up to 3 points worse | 8% | 14% | 19% | 30% | 53% |
+| Up to 2 points worse | 5% | 8% | 11% | 15% | 26% |
+
+`plan` prints this table before the first call. **There is no default bar.** Only you know what a lost point is worth, and the table shows what each choice costs in questions.
+
+Quota is likely to limit you before money does. At Groq list prices, 500 questions of v1's size cost about $0.50 for top and cheap together, before judging. Groq's free plan allows 100 requests per model per day, so they take 5 days.
+
+**The forecast.** Once answers arrive, a forecast replaces the table. It simulates 10,000 ways the check could continue, starting from the votes so far plus a cautious guess worth 30 votes (2 lost, 26 equal, 2 won). The guess shapes only the forecast, never the verdict.
+
+In 1,080 simulated checks the forecast was slightly optimistic. It gave a 35% chance of settling within 250 more questions, and 33% did. For 1,000 more it said 60%, and 57% did.
+
+The report leads with chances because a single number misleads. For the example above, an even chance takes about 1,200 more questions, but even 2,000 more leave a 40% chance of no verdict.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    IN["Your questions, two models, your bar"] --> PLAN
+    subgraph PY["Python: talks to the outside world"]
+        PLAN["Plan<br/>locks the rules"] --> ASK["Ask<br/>both models, same question"]
+        ASK --> SCORE["Score<br/>rules, then a blind judge"]
+    end
+    subgraph RS["Rust: decides"]
+        VERDICT["Verdict"]
+        FORECAST["Forecast"]
+    end
+    SCORE -- "votes, in asking order" --> VERDICT
+    VERDICT -- "settled" --> DONE["Switch or don't switch"]
+    VERDICT -- "not settled" --> FORECAST
+    FORECAST --> MORE["Not enough data yet"]
+    MORE -- "next batch" --> ASK
+```
+
+| Part | Language | Job | Start from |
+| :--- | :--- | :--- | :--- |
+| `plan` | Python | Check inputs, show the odds, lock the rules | New |
+| `ask` | Python | Call both models within their limits, resume after a stop | `TokenPacer` and the answer cache in [runner.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/runner.py) |
+| `score` | Python | Rules first, then a blind judge | [checks.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/checks.py) and [judge.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/judge.py) |
+| `store` | Python | Append-only files with one writer | [jsonl.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/jsonl.py) |
+| `core` | Rust | Verdict, range, forecast and odds | Built, in `crates/core` |
+| `results` | Python | Read a CSV file of scores you already have | Built |
+| `report`, `cli` | Python | Show the result | Built for `verdict` |
+
+**Copy those pieces, do not import them.** `rag_router` is built around three fixed tiers, and the unfinished v2 run depends on it staying as it is.
+
+### Why Rust only decides
+
+**Speed is not the reason.** A forecast takes 0.2 seconds in Rust on an M2 Mac. NumPy takes 5 if it also looks after every vote, but only 0.7 if it looks every 25, and that is close enough for a forecast.
+
+The reason is **one engine wherever a verdict is needed**: the Python package, a page on the existing static site and a small program for CI. On the site it would run as WebAssembly, so nobody's results leave their browser. If you will only ever use the Python package, plain Python is enough.
+
+Calling models stays in Python. Provider limits set the pace there, not the language, and LiteLLM already covers the providers.
+
+### The Rust core
+
+```rust
+let rule = Rule::new(-0.05, 0.05)?; // up to 5 points worse is fine, wrong verdicts at most 5%
+
+pub enum Verdict { Switch, DontSwitch, NotEnoughData }
+
+pub struct Reading {
+    pub verdict: Verdict,
+    pub settled_at: Option<usize>, // later votes cannot undo a settled verdict
+    pub change: Option<f64>,       // None without votes
+    pub at_least: f64,             // 95% sure the true change is above this
+    pub at_most: f64,              // 95% sure it is below this
+}
+
+pub struct Forecast {
+    pub chance_by: Vec<(usize, f64)>,  // (extra votes, chance of a verdict)
+    pub even_chance_at: Option<usize>, // None when 10,000 more votes are not enough
+}
+
+pub struct Odds { pub votes: usize, pub switch: f64, pub dont_switch: f64 }
+
+/// `votes` are in asking order, each between -1 and 1.
+pub fn read(rule: &Rule, votes: &[f64]) -> Result<Reading, BadInput>;
+pub fn forecast(rule: &Rule, votes: &[f64], more: &[usize], seed: u64) -> Result<Forecast, BadInput>;
+/// For `plan`, before anything is asked: `mix` says how common each vote really is.
+pub fn odds(rule: &Rule, mix: &[(f64, f64)], sizes: &[usize], seed: u64) -> Result<Vec<Odds>, BadInput>;
+```
+
+- **Bindings:** PyO3 and maturin, exposed as `switchcheck._core`. The `abi3-py311` feature gives one wheel per system for Python 3.11 and later.
+- **Threads:** simulations use all cores through rayon and release Python's lock, so Python keeps running.
+- **Repeatable:** every simulated check has its own `ChaCha12Rng` stream, so a seed gives the same answer on any number of threads. `StdRng` may change between library versions.
+
+### The loop
+
+```python
+while True:
+    votes = store.votes()  # asking order, up to the first unfinished question
+    reading = read(plan.rule, votes)
+    if reading.verdict != "not_enough_data" or not (batch := plan.next_batch(store)):
+        break  # settled, or out of questions or budget
+    await ask_and_score(batch)
+```
+
+The verdict is always worked out again from the saved files. There is no hidden state to lose or corrupt.
+
+### Files
+
+```text
+checks/gpt-oss-20b/
+  plan.json        the bar, models, judge, prices and limits, locked before the first call
+  questions.jsonl  your questions, in asking order
+  answers.jsonl    one line per model call: text, tokens, time, model ID returned
+  scores.jsonl     one line per answer: score, method, judge, reason
+  verdict.json     can be rebuilt from the files above
+```
+
+- **Order:** groups are shuffled once, when the plan is locked. A group's vote counts when all its questions are finished. Questions added later go to the end and must be on new topics.
+- **Reuse:** answers are saved under model, prompt and settings, so testing a third model does not ask the old one again.
+- **Cost:** worked out from saved token counts and dated list prices when the report is made. A price change needs no new calls.
+- **Privacy:** questions go to the two models' hosts and the judge's host, nowhere else. `plan` names them first. Keys come from the environment and are never saved here.
+
+## Questions and scoring
+
+```json
+{"prompt": "How long do I have to return an item?", "expect": ["30 days"], "reference": "You can return items within 30 days.", "group": "returns-policy"}
+```
+
+Only `prompt` is required. For RAG, put the retrieved text in the prompt so both models read the same text.
+
+1. **`expect`:** the listed facts must appear. Free, no judge.
+2. **`reference`:** a judge passes or fails each answer without knowing which model wrote it.
+3. **Neither:** a judge compares the two answers side by side, twice, with the order swapped. The vote counts only if both rounds agree. Otherwise it is 0.
+
+The first two can be mixed. Side by side needs its own check, because there the bar means "how often the new answer is preferred", not "how often it passes".
+
+## What would fool it
+
+| Trap | Guard |
+| :--- | :--- |
+| **A careless judge.** Its mistakes make the models look alike, and "alike" reads as "switch". If it is right 90% of the time, a true 6-point drop looks like 4.8 and clears a 5-point bar | The judge is neither model. First it must fail 20 answers to the wrong question and pass 20 reference answers. After `review`, the bar shrinks to match its measured accuracy: at 90%, 5 points become 4 |
+| **Questions both models fail.** They look like agreement | Always show the share both failed (15 of 111 for top and cheap in v1). No "switch" if the old model passes under half: it reports "not enough data yet" and says why. Built |
+| **Repeated topics.** In simulation, counting groups of three closely related questions separately raised wrong "switch" verdicts to 16% | One vote per group |
+| **Fast answers arriving first.** They may be the easy ones | Count votes in asking order, up to the first unfinished question |
+| **Moving the bar after seeing results** | The plan is locked. A new bar starts a new check that reuses the answers, and the report says so |
+| **Questions unlike your real traffic** | No test can detect this. The report says the verdict covers questions like these |
+
+The judge matters most. In v1, all 14 questions where top and cheap differed depended at least partly on the judge, and in 12 of them the top model graded its own answer. `review` therefore shows every question where the results differ, plus 20 random ones where they match, to catch mistakes in both directions.
+
+## When things go wrong
+
+| Event | Response |
+| :--- | :--- |
+| Rate limit or daily quota | Pause that model, keep everything saved, continue on the next `run` |
+| Timeout or server error after retries | Leave the question unfinished. After 3 runs, drop it for both models and list it. More than 2% dropped blocks a verdict |
+| Refusal, empty answer or cut-off answer | Counts as a fail for that model, as it would for your users |
+| Unreadable judge reply | Retry, then leave unfinished. Never guess a score |
+| Killed while writing | Ignore the partial last line, as `jsonl.py` already does |
+| Provider changes the model behind a name | Compare the model ID and fingerprint returned with each answer. Stop and say so |
+| Plan edited after the first answer | Its hash no longer matches. Refuse, and ask for a new check |
+
+## Tests
+
+Built in step 1:
+
+- **Wrong verdicts:** simulate 20,000 checks with the true change exactly at the bar, looking after every vote, for 12 mixes of votes. Fail above the error rate. Each takes about half a second.
+- **Twin:** a second version in NumPy must reach the same verdict at the same vote on 1,500 random checks. For forecasts it works out the exact chances, which the simulated ones must match.
+- **Mirror:** swapping the models and flipping the bar's sign must swap the verdict.
+- **Replay:** the published v1 answers must reproduce the example above, with no model calls.
+
+Built in step 2:
+
+- **Command:** each verdict, its exit code and its report, the under-half guard, and files it must refuse.
+
+Still to come, with `run`:
+
+- **Crash:** kill `run` at random points. The rerun must reach the same verdict and repeat no saved call.
+- **Same model twice:** a live check of a model against itself, with a bar below zero, should not end in "don't switch".
+
+## Where it lives
+
+In its own folder, separate from [rag-aware-routing](https://github.com/Mocdew/rag-aware-routing):
+
+```text
+Cargo.toml            the Rust workspace
+crates/core/          the maths, no input or output, with its tests
+crates/python/        PyO3 bindings
+pyproject.toml        the Python package, built by maturin
+python/switchcheck/   the package: results.py, report.py, cli.py. Later: plan.py, ask.py, score.py, store.py
+tests/                the NumPy twin, the v1 replay and the command's tests
+experiments/          the scripts behind the simulated numbers here
+```
+
+Nothing in `rag-aware-routing` changes, so its container, its Vercel function and the unfinished v2 run never need a Rust compiler. When this folder becomes a repository, CI should run the formatter, Clippy and both test suites.
+
+## Build order
+
+1. **Rust core**, its NumPy twin and the simulation tests. **Built.** Wrong verdicts stay under 5% and the v1 replay matches.
+2. **`verdict` on results you already have**, from a file with old and new scores. Useful by itself, with no model calls. **Built**, for CSV files.
+3. **`plan` and `run`** with rule-scored questions.
+4. **The blind judge**, its checks and `review`.
+5. **Side-by-side judging** for questions without a reference answer.
+6. **The browser page.**
+
+## What already exists
+
+Two young open-source tools come close, as described in their own docs on 29 December 2026:
+
+- **[evalsig](https://github.com/vtensor/evalsig)** reads finished result files and returns allow, reject or inconclusive, with exit codes for CI. Its `gate` is a one-look test, yet its docs suggest collecting more data and running it again. Its repeat-safe `watch` tests only against zero.
+- **[paired-eval](https://github.com/alloevil/paired-eval)** runs both models and a judge, and plans sample sizes. Its README and site do not mention repeated looks or a bar other than zero.
+
+Neither mentions price in its verdict. What this design adds is a bar you choose, a verdict that is safe to check again, a run that stops itself and a live forecast. If you only need a CI gate on results you already have, try evalsig first.
+
+## Not in the first version
+
+- More than two models at once. For three candidates, run three checks and divide the 5% error rate by three.
+- Splitting live traffic between models.
+- Verdicts per question type. The report shows them as information only.
+- A server, accounts or dashboards.
+
+## Open question
+
+**Do your real questions have reference answers?** If most do not, build step 5 before step 4.
+
+---
+
+*Simulated numbers come from the engine in this folder, except the two rows for ordinary intervals, which come from an earlier [prototype](experiments/README.md#the-prototype). [experiments](experiments/README.md) has the scripts. Tables use at least 20,000 runs per case. In the first, row 1 covers bars of 2 to 5 points worse, row 2 covers 3 to 5, and row 3 covers the 12 cases in [simulations.rs](crates/core/tests/simulations.rs).*

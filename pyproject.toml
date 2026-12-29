@@ -1,0 +1,43 @@
+[project]
+name = "switchcheck"
+version = "0.1.0"
+description = "Decides whether to switch models, from votes on your own questions."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+switchcheck = "switchcheck.cli:main"
+
+[dependency-groups]
+dev = [
+    "numpy>=2.0",
+    "pytest>=9.0",
+]
+
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "crates/python/Cargo.toml"
+module-name = "switchcheck._core"
+python-source = "python"
+
+[tool.uv]
+# Rebuild when the Rust code changes, not only when this file does
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["python", "tests"]
+extend-exclude = ["experiments/prototype"]  # Rough scripts, kept as they were
