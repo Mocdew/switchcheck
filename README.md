@@ -4,7 +4,7 @@ Should you switch to another model? `switchcheck` answers **switch**, **don't sw
 
 A **vote** is the new model's score minus the old model's on one topic. With pass or fail scoring it is 1, 0 or -1.
 
-**Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have. A browser page comes next: see the [build order](DESIGN.md#build-order).
+**Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have, on the command line or on [a page in your browser](#use-it-in-a-browser).
 
 `run` has only been tested against a fake host so far, never a real one.
 
@@ -135,6 +135,26 @@ More questions  250 on new topics: 13% chance of a verdict | 500: 30% | 1,000: 4
 
 If the old model scores under 50%, it never says switch: questions that both models fail look like agreement.
 
+## Use it in a browser
+
+The page does the same for a CSV file. It opens with an example, and draws where the true change can be next to your bar. It also shows how many questions a bar will take. It cannot call models.
+
+Building it needs Rust's WebAssembly target once, a 23 MB download that takes 84 MB of disk:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+uv run python web/build.py
+```
+
+This writes `web/dist/switchcheck.html`, one file of about 350 kB with everything in it. Open it from your disk, or copy it to any site.
+
+- **Your scores stay in your browser.** The page's own security rule blocks every connection, so it could not send them even by mistake.
+- **It says exactly what the command says.** Both use the same Rust code, and the tests compare their reports word for word.
+- **It warns you** if you change the bar after seeing a result.
+
 ## Use it from Python
 
 ```python
@@ -178,7 +198,7 @@ The Python tests compare the Rust code with a second version written in NumPy, r
 uv run pytest
 ```
 
-`uv run` rebuilds the Rust code when it has changed.
+`uv run` rebuilds the Rust code when it has changed. The tests of the browser page also need Node and the WebAssembly target, and are skipped without them.
 
 ## Where things are
 
@@ -186,7 +206,9 @@ uv run pytest
 | :--- | :--- |
 | `crates/core` | The maths, in Rust. No input or output |
 | `crates/python` | The bindings that let Python call it |
+| `crates/web` | The bindings that let the browser page call it |
 | `python/switchcheck` | The Python package and the commands |
-| `tests` | The NumPy version, the replay, the fake host and the commands' tests |
+| `web` | The browser page, its font (Geist, under the SIL Open Font License) and the script that builds it |
+| `tests` | The NumPy version, the replay, the fake host and the tests of the commands and the page |
 | `experiments` | The scripts behind the design's simulated numbers |
-| `DESIGN.md` | How it works, why, and what comes next |
+| `DESIGN.md` | How it works and why |

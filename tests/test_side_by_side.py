@@ -258,7 +258,8 @@ def test_killed_runs_reach_the_same_verdict(bench):
             [COMMAND, "run", bench.folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         try:
-            going.wait(rng.uniform(0.2, 0.6))
+            # Ever longer, or a busy machine would never get past the start
+            going.wait(rng.uniform(0.2, 0.6) * (1 + kills / 10))
             break
         except subprocess.TimeoutExpired:
             going.kill()

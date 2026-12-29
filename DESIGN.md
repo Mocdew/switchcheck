@@ -1,6 +1,6 @@
 # Design: model-switch checker
 
-**Status: steps 1 to 5 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, `plan`, `run`, the blind judge, `review` and side-by-side judging. The browser page is still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
+**Status: all six steps of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, `plan`, `run`, the blind judge, `review`, side-by-side judging and the browser page.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
 
 You give it your own questions, the model you use now and a model you are considering. It answers **switch**, **don't switch** or **not enough data yet**, and says how likely more questions are to settle it.
 
@@ -129,6 +129,7 @@ flowchart TB
 | `core` | Rust | Verdict, range, forecast and odds | Built, in `crates/core` |
 | `results` | Python | Read a CSV file of scores you already have | Built |
 | `report`, `cli` | Python | Show the result | Built |
+| `web` | JavaScript | A page that reads a CSV file of scores | Built. It calls `core` as WebAssembly |
 
 **Copy those pieces, do not import them.** `rag_router` is built around three fixed tiers, and the unfinished v2 run depends on it staying as it is.
 
@@ -136,9 +137,19 @@ flowchart TB
 
 **Speed is not the reason.** A forecast takes 0.2 seconds in Rust on an M2 Mac. NumPy takes 5 if it also looks after every vote, but only 0.7 if it looks every 25, and that is close enough for a forecast.
 
-The reason is **one engine wherever a verdict is needed**: the Python package, a page on the existing static site and a small program for CI. On the site it would run as WebAssembly, so nobody's results leave their browser. If you will only ever use the Python package, plain Python is enough.
+The reason is **one engine wherever a verdict is needed**: the Python package, a [browser page](#the-browser-page) and perhaps a small program for CI. In the browser it runs as WebAssembly, so nobody's results leave it. If you will only ever use the Python package, plain Python is enough.
 
 Calling models stays in Python. Provider limits set the pace there, not the language. It uses only the standard library: Groq, OpenAI, Cerebras, OpenRouter and Ollama all speak the same chat format, so LiteLLM and its many dependencies are not needed. It has no pacer to set up either. It waits as long as the host asks when a limit is hit.
+
+### The browser page
+
+One HTML file with the engine, the code, a font and an example inside. It opens with the v1 answers as an example and reads a CSV file as `verdict` does. One line shows the range of the true change next to the bar. How it narrowed and the table of odds from `plan` are folded away below. It cannot call models or read a check's folder.
+
+- **Bindings:** `crates/web` passes plain lists of numbers, so it needs no `wasm-bindgen` and no extra packages.
+- **Written twice:** reading the file, the under-half guard and the wording exist in both Python and JavaScript. The tests hold the two together.
+- **Private:** its content security policy allows no connection at all.
+- **Speed:** browsers run it on one core, so a forecast takes a second or two. The work happens in the background, and the verdict appears first.
+- **Placing it:** on the existing static site it would go into the folder of public files, as it is.
 
 ### The Rust core
 
@@ -319,6 +330,10 @@ Still to come, with the first real calls:
 
 - **Same model twice:** a live check of a model against itself, with a bar below zero, should not end in "don't switch".
 
+Built in step 6:
+
+- **Page:** its engine, taken from the built file, must print the same report as the command, word for word, for random files, odd files and the v1 answers. It must hold no web address and no folder name from the machine that built it.
+
 ## Where it lives
 
 In its own folder, separate from [rag-aware-routing](https://github.com/Mocdew/rag-aware-routing):
@@ -327,9 +342,11 @@ In its own folder, separate from [rag-aware-routing](https://github.com/Mocdew/r
 Cargo.toml            the Rust workspace
 crates/core/          the maths, no input or output, with its tests
 crates/python/        PyO3 bindings
+crates/web/           WebAssembly bindings
 pyproject.toml        the Python package, built by maturin
 python/switchcheck/   the package: plan.py, client.py, run.py, score.py, judge.py, review.py, store.py, results.py, report.py, cli.py
-tests/                the NumPy twin, the v1 replay, the fake host and the commands' tests
+web/                  the browser page and build.py, which makes it one file
+tests/                the NumPy twin, the v1 replay, the fake host and the tests of the commands and the page
 experiments/          the scripts behind the simulated numbers here
 ```
 
@@ -342,7 +359,7 @@ Nothing in `rag-aware-routing` changes, so its container, its Vercel function an
 3. **`plan` and `run`** with rule-scored questions. **Built**, but not yet tried on a real host.
 4. **The blind judge**, its checks and `review`. **Built**, but not yet tried on a real host.
 5. **Side-by-side judging** for questions without a reference answer. **Built**, but not yet tried on a real host.
-6. **The browser page.**
+6. **The browser page.** **Built**, as one file. It is not on any site yet.
 
 ## What already exists
 

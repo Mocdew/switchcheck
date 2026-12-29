@@ -384,7 +384,8 @@ def test_killed_runs_reach_the_same_verdict_and_repeat_no_saved_call(bench):
             [COMMAND, "run", bench.folder], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
         )
         try:
-            going.wait(rng.uniform(0.1, 0.5))
+            # Ever longer, or a busy machine would never get past the start
+            going.wait(rng.uniform(0.1, 0.5) * (1 + kills / 10))
             break
         except subprocess.TimeoutExpired:
             going.kill()

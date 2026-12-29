@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself keeps this page from sending anything anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Paste the scores of two models and see if they are enough to decide.">
+<title>Should you switch models?</title>
+<style>
+/* Geist, by Vercel and basement.studio, under the SIL Open Font License 1.1: scripts.sil.org/OFL */
+@font-face { font-family: Geist; font-weight: 100 900; src: url("data:font/woff2;base64,{{font}}") format("woff2"); }
+:root {
+  color-scheme: only light;
+  --paper: #ffffff; --soft: #f4f4f5; --line: #e4e4e7; --edge: #8e8e98; --muted: #62626b; --ink: #18181b;
+  --open: #2563eb; --switch: #15803d; --dont_switch: #c62828; --problem: #c62828;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+::selection { background: var(--ink); color: var(--paper); }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 1rem/1.55 Geist, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+main { max-width: 672px; margin: 0 auto; padding: 72px 24px 96px; }
+h1, h2, p, dl, dd, fieldset { margin: 0; }
+h1 { font-size: 2.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; text-wrap: balance; }
+h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
+code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+.muted { color: var(--muted); }
+.small { font-size: 0.9375rem; }
+.problem { color: var(--problem); overflow-wrap: anywhere; }
+:focus-visible { outline: 2px solid var(--open); outline-offset: 2px; }
+header { display: grid; gap: 12px; margin-bottom: 52px; }
+header p { font-size: 1.0625rem; }
+section { display: grid; gap: 14px; margin-top: 40px; }
+
+input, select, textarea, button {
+  font: inherit; color: inherit; background: var(--paper); max-width: 100%;
+  border: 1px solid var(--edge); border-radius: 10px; padding: 9px 14px;
+  transition: background-color 150ms, border-color 150ms;
+}
+input:hover, select:hover, textarea:hover { border-color: var(--ink); }
+button { cursor: pointer; font-weight: 500; border-color: transparent; background: var(--soft); }
+button:hover { background: var(--line); }
+button:active { border-color: var(--edge); }
+fieldset { border: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+#size { width: 84px; }
+textarea {
+  display: block; width: 100%; min-height: 136px; resize: vertical; white-space: pre; overflow: auto;
+  font: 0.875rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+::placeholder { color: var(--muted); opacity: 1; }
+textarea.over { border-color: var(--open); outline: 2px solid var(--open); }
+.row { display: flex; flex-wrap: wrap; gap: 10px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.pair label { display: grid; gap: 6px; min-width: 0; }
+.pair select { width: 100%; }
+
+/* The answer */
+#result { --tone: var(--open); margin-top: 52px; padding-top: 44px; border-top: 1px solid var(--line); gap: 32px; }
+#result[data-is="switch"] { --tone: var(--switch); }
+#result[data-is="dont_switch"] { --tone: var(--dont_switch); }
+#result[data-is="empty"] { --tone: var(--edge); }
+#verdict { display: grid; gap: 6px; }
+#headline { display: flex; align-items: center; gap: 14px; font-size: 2rem; line-height: 1.2; letter-spacing: -0.03em; }
+#headline::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--tone); flex: none; }
+#body { display: grid; gap: 32px; transition: opacity 150ms; }
+.busy #body { opacity: 0.45; }
+#chart { display: block; width: 100%; height: 88px; margin-top: 14px; }
+#chart text { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+#chances { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 14px 0 10px; }
+#chances dt { color: var(--muted); font-size: 0.9375rem; }
+#chances dd { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.03em; }
+#lines { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 18px; }
+#lines dt { color: var(--muted); }
+#lines dd { overflow-wrap: anywhere; }
+
+/* What most readers can skip */
+.more { margin-top: 52px; border-bottom: 1px solid var(--line); }
+details { border-top: 1px solid var(--line); }
+summary { cursor: pointer; padding: 16px 0; font-weight: 500; }
+summary:hover { color: var(--muted); }
+.inside { display: grid; gap: 16px; padding: 2px 0 26px; }
+.inside > div { overflow-x: auto; }
+.tall { max-height: 320px; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 9px 0 9px 14px; border-bottom: 1px solid var(--line); font-weight: 400; white-space: nowrap; }
+th:first-child { text-align: left; padding-left: 0; }
+thead th { color: var(--muted); }
+tr:last-child > * { border-bottom: 0; }
+tr.yours > * { font-weight: 600; }
+
+@media (max-width: 560px) {
+  main { padding: 40px 20px 64px; }
+  h1 { font-size: 1.875rem; }
+  #headline { font-size: 1.625rem; }
+  #chances { grid-template-columns: 1fr 1fr; }
+  #lines { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #lines dd { margin-bottom: 12px; }
+  #odds tbody th { white-space: normal; min-width: 128px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Should you switch models?</h1>
+    <p class="muted">Paste the scores of both models on the same questions, and see if they are enough to decide. Your scores never leave this browser.</p>
+  </header>
+
+  <section>
+    <h2>Your bar</h2>
+    <fieldset>
+      <legend hidden>How good the new model must be</legend>
+      <label for="size" id="by">The new model can be up to</label>
+      <input id="size" type="number" inputmode="decimal" min="0" max="99" step="0.5" value="5">
+      <select id="direction" aria-label="Points worse or better">
+        <option value="-1">points worse</option>
+        <option value="1">points better</option>
+      </select>
+    </fieldset>
+    <p id="bar-problem" class="problem" role="alert" hidden></p>
+    <p class="muted small">Choose it before you look at your results. A point is one question in 100.</p>
+  </section>
+
+  <section>
+    <h2>Your scores</h2>
+    <textarea id="scores" spellcheck="false" autocomplete="off" aria-label="Scores as CSV" placeholder="old,new,group&#10;1,1,returns-policy&#10;1,0,returns-policy&#10;0,1,shipping"></textarea>
+    <div id="columns" class="pair" hidden>
+      <label>Model you use now <select id="old"></select></label>
+      <label>New model <select id="new"></select></label>
+    </div>
+    <p id="problem" class="problem" role="alert" hidden></p>
+    <div class="row">
+      <button id="choose" type="button">Choose a file</button>
+      <input id="file" type="file" accept=".csv,text/csv,text/plain" hidden>
+      <button id="example" type="button">Fill in the example</button>
+    </div>
+    <p class="muted small">CSV, one question per row, in the order you asked them. Scores go from 0 to 1. Rows with the same <code>group</code> share one vote.</p>
+  </section>
+
+  <section id="result" aria-label="The answer" data-is="empty">
+    <div id="verdict" aria-live="polite">
+      <p id="sample-note" class="muted small" hidden>Example, until you add your scores</p>
+      <h2 id="headline">Working it out</h2>
+      <p id="meaning" class="muted"></p>
+    </div>
+    <div id="body" hidden>
+      <div>
+        <h2>Where the true change can be, in points</h2>
+        <svg id="chart" role="img"></svg>
+      </div>
+      <div id="ahead" hidden>
+        <h2>Chance of an answer if you ask more</h2>
+        <dl id="chances"></dl>
+        <p id="even" class="muted small"></p>
+      </div>
+      <dl id="lines" class="small"></dl>
+    </div>
+  </section>
+
+  <div class="more">
+    <details id="steps">
+      <summary>How the range narrowed</summary>
+      <div class="inside"><div class="tall"><table>
+        <thead><tr><th scope="col">Topics</th><th scope="col">Average</th><th scope="col">At least</th><th scope="col">At most</th></tr></thead>
+        <tbody id="history"></tbody>
+      </table></div></div>
+    </details>
+    <details>
+      <summary>How many questions it takes</summary>
+      <div class="inside">
+        <p class="muted small">The chance of an answer if both models are equally good, by number of topics.</p>
+        <label>Scored by <select id="kind">
+          <option value="scores">right or wrong</option>
+          <option value="side_by_side">which answer is preferred</option>
+        </select></label>
+        <div><table id="odds"><thead></thead><tbody></tbody></table></div>
+        <p class="muted small" id="assumed"></p>
+      </div>
+    </details>
+    <details>
+      <summary>When you can trust the answer</summary>
+      <div class="inside muted small">
+        <p>A wrong "switch" and a wrong "don't switch" each have a chance of at most 5%, however often you look. That holds if you choose the bar first, add new questions at the end and on new topics, and use questions like those your users ask.</p>
+        <p>If the model you use now scores under 50%, the answer is never "switch", because questions that both models fail look like agreement.</p>
+      </div>
+    </details>
+  </div>
+</main>
+<script type="text/plain" id="sample">{{sample}}</script>
+<script type="text/plain" id="core">{{core}}</script>
+<script id="engine">
+{{engine}}
+</script>
+<script>
+{{page}}
+</script>
+</body>
+</html>

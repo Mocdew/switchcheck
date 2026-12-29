@@ -1,0 +1,15 @@
+[package]
+name = "switchcheck-web"
+description = "switchcheck-core for a browser page."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+# Tested from tests/test_page.py, on the built page.
+test = false
+doctest = false
+
+[dependencies]
+switchcheck-core = { path = "../core" }
