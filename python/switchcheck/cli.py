@@ -15,8 +15,9 @@ from switchcheck.plan import HOSTS, Model, Plan
 from switchcheck.problem import Problem
 from switchcheck.report import Report, describe, odds_table, report, report_check
 from switchcheck.results import load
+from switchcheck.review import chosen, findings, review
 from switchcheck.run import run
-from switchcheck.store import Check
+from switchcheck.store import Check, judge_tests
 
 # Errors keep 1 and 2, so a crash in CI can never pass for a verdict.
 EXIT_CODES = {"switch": 0, "dont_switch": 10, "not_enough_data": 20}
@@ -56,10 +57,11 @@ def _plan(args: argparse.Namespace) -> int:
         "--new": args.new,
     }
     if args.add:
-        fixed = {**new_check, "--bar": args.bar, "--reuse": args.reuse}
+        fixed = {**new_check, "--bar": args.bar, "--reuse": args.reuse, "--judge": args.judge}
         if given := [name for name, value in fixed.items() if value is not None]:
             raise Problem(f"--add keeps the locked plan, so leave out {', '.join(given)}")
-        check = Check(args.folder).add(planning.load_questions(args.add))
+        check = Check(args.folder)
+        check = check.add(planning.load_questions(args.add, judged=check.plan.judge is not None))
         print(describe(check))
         return 0
 
@@ -82,6 +84,10 @@ def _plan(args: argparse.Namespace) -> int:
         "old": args.old_price,
         "new": args.new_price,
     }
+    if args.judge_price and not (prices and args.judge):
+        raise Problem("--judge-price needs --judge, --old-price and --new-price too")
+    if args.judge_price:
+        prices["judge"] = args.judge_price
     plan = Plan(
         bar=args.bar,
         old=Model.named(args.old, hosts),
@@ -91,10 +97,50 @@ def _plan(args: argparse.Namespace) -> int:
         created=date.today().isoformat(),
         questions=[],
         prices=prices,
+        judge=Model.named(args.judge, hosts) if args.judge else None,
+        judge_temperature=args.judge_temperature if args.judge else None,
     )
-    rows = planning.load_questions(args.questions)
+    rows = planning.load_questions(args.questions, judged=plan.judge is not None)
+    if plan.judge:
+        _check_judge(plan, rows)
     print(describe(Check.create(args.folder, plan, rows, args.reuse)))
     print(f"\nNothing has been asked yet. Start with: switchcheck run {args.folder}")
+    return 0
+
+
+def _check_judge(plan: Plan, rows: list[dict]) -> None:
+    for model in (plan.old, plan.new):
+        if _bare(model) == _bare(plan.judge):
+            raise Problem(f"{model.name} would grade its own answers. Choose another judge")
+    questions = [planning.as_question(row) for row in planning.shuffled(rows)]
+    if all(question.expect is not None for question in questions):
+        raise Problem("every question has an 'expect', so rules score them all. Leave out --judge")
+    if len({passes for _, _, passes in judge_tests(questions)}) < 2:
+        raise Problem(
+            "the judge cannot be tested: the references are too alike to serve as wrong answers "
+            "to each other"
+        )
+
+
+def _bare(model: Model) -> str:
+    """The same model may have another path on another host."""
+    return model.id.rpartition("/")[2].lower()
+
+
+def _review(args: argparse.Namespace) -> int:
+    check = Check(args.folder)
+    if check.judge_mistakes() != [] or not chosen(check):
+        raise Problem(f"nothing to review in {args.folder} yet. Start with `switchcheck run`")
+    print(
+        "You will see some answers without the model's name or the score. Say whether each one is\n"
+        "right. Every reply is saved, so you can quit and go on later."
+    )
+    if not review(check, input, print):
+        print("\nSaved. Run it again to go on: the result counts once you reach the end.")
+        return 0
+    print("\nWhere the scores differ, or you disagreed (lines in questions.jsonl):\n")
+    print(findings(check) or "Nowhere.")
+    print(f"\n{report_check(check).text}")
     return 0
 
 
@@ -168,7 +214,7 @@ def _parser() -> argparse.ArgumentParser:
         "--questions",
         type=Path,
         metavar="FILE",
-        help="one JSON object per line with 'prompt', 'expect' and perhaps 'group'",
+        help="one JSON object per line with 'prompt', 'expect' or 'reference', and perhaps 'group'",
     )
     plan.add_argument("--old", metavar="MODEL", help="the model you use, as host/model")
     plan.add_argument("--new", metavar="MODEL", help="the model you are considering")
@@ -182,6 +228,24 @@ def _parser() -> argparse.ArgumentParser:
             metavar=("IN", "OUT"),
             help=f"the {side} model's list price, in dollars per million tokens",
         )
+    plan.add_argument(
+        "--judge",
+        metavar="MODEL",
+        help="a third model that scores the questions with a 'reference' but no 'expect'",
+    )
+    plan.add_argument(
+        "--judge-price",
+        type=price,
+        nargs=2,
+        metavar=("IN", "OUT"),
+        help="the judge's list price",
+    )
+    plan.add_argument(
+        "--judge-temperature",
+        type=_number(float, 0, 2),
+        metavar="T",
+        help="default: the host's own",
+    )
     plan.add_argument(
         "--max-tokens",
         type=_number(int, 1),
@@ -216,7 +280,10 @@ def _parser() -> argparse.ArgumentParser:
     ask.set_defaults(command=_run)
     ask.add_argument("folder", type=Path, help="folder made by `switchcheck plan`")
     ask.add_argument(
-        "--limit", type=_number(int, 1), metavar="N", help="ask at most N questions in this run"
+        "--limit",
+        type=_number(int, 1),
+        metavar="N",
+        help="ask at most N questions in this run. The judge's test comes on top",
     )
     ask.add_argument(
         "--parallel",
@@ -225,6 +292,15 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help="calls to each model at the same time (default: 2)",
     )
+
+    look = commands.add_parser(
+        "review",
+        help="mark some answers yourself, to measure the scoring",
+        description="Mark some answers yourself: all where the two scores differ and 20 where they "
+        "match. Then the bar shrinks to make up for the scoring's mistakes. Calls no models.",
+    )
+    look.set_defaults(command=_review)
+    look.add_argument("folder", type=Path, help="folder made by `switchcheck plan`")
 
     verdict = commands.add_parser(
         "verdict",

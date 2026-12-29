@@ -8,9 +8,10 @@ from statistics import fmean
 
 from switchcheck._core import Reading, Rule, forecast, odds, read
 from switchcheck.client import estimate_tokens
-from switchcheck.plan import Model
+from switchcheck.judge import INSTRUCTIONS
+from switchcheck.plan import Model, Question
 from switchcheck.results import Topic
-from switchcheck.store import SIDES, STRIKES, Check
+from switchcheck.store import SIDES, STRIKES, Check, Trust
 
 HEADLINES = {
     "switch": "SWITCH",
@@ -19,6 +20,7 @@ HEADLINES = {
 }
 MORE = [250, 500, 1_000, 2_000]
 MAX_DROPPED = 0.02
+MIN_KEPT = 0.5  # Scoring that hides more than half of a difference decides nothing
 # For the table in a plan: equally good models that disagree on 1 question in 8, as v1's did
 EQUALLY_GOOD = [(-1.0, 1 / 16), (0.0, 7 / 8), (1.0, 1 / 16)]
 SIZES = [100, 200, 300, 500, 1_000]
@@ -41,7 +43,13 @@ class Decision:
     final: bool  # More questions cannot change it
 
 
-def decide(rule: Rule, topics: Sequence[Topic], dropped: int = 0) -> Decision:
+def decide(
+    rule: Rule, topics: Sequence[Topic], dropped: int = 0, trust: Trust | None = None
+) -> Decision:
+    if trust and trust.kept < MIN_KEPT:
+        reading = read(rule, [topic.vote for topic in topics])
+        return Decision("not_enough_data", reading, "scoring", True)
+    rule = _fair(rule, trust)
     reading = read(rule, [topic.vote for topic in topics])
     if not reading.settled_at:
         return Decision(reading.verdict, reading, None, False)
@@ -54,6 +62,12 @@ def decide(rule: Rule, topics: Sequence[Topic], dropped: int = 0) -> Decision:
     return Decision(reading.verdict, reading, None, True)
 
 
+def _fair(rule: Rule, trust: Trust | None) -> Rule:
+    """Mistakes in the scoring make every difference look smaller, so the bar shrinks as much."""
+    kept = max(trust.kept, MIN_KEPT) if trust else 1.0
+    return rule if kept == 1 else Rule(rule.bar * kept, rule.error_rate)
+
+
 def report(
     rule: Rule,
     topics: Sequence[Topic],
@@ -61,17 +75,24 @@ def report(
     new: str,
     *,
     dropped: int = 0,
+    trust: Trust | None = None,
     extra: Sequence[tuple[str, str]] = (),
 ) -> Report:
     """Read the topics' votes and explain the result. `old` and `new` are the models' names."""
-    decision = decide(rule, topics, dropped)
-    lines = [("Your bar", _bar(rule.bar))]
+    decision = decide(rule, topics, dropped, trust)
+    fair = _fair(rule, trust)
+    counts_as = ""
+    if fair.bar != rule.bar and decision.held_back != "scoring":
+        points = abs(100 * fair.bar)
+        counts_as = f". Counts as {points:.1f}, to make up for the scoring's mistakes"
+    lines = [("Your bar", f"{_bar(rule.bar)}{counts_as}")]
     if topics:
         lines += _so_far(topics, decision, old)
     else:
         lines.append(("So far", "no finished questions"))
     lines += extra
-    lines += _what_next(rule, [topic.vote for topic in topics], decision.reading)
+    if decision.held_back != "scoring":
+        lines += _what_next(fair, [topic.vote for topic in topics], decision.reading)
     headline = f"{HEADLINES[decision.verdict]}   {old} → {new}"
     return Report(decision.verdict, f"{headline}\n\n{_table(lines)}")
 
@@ -106,6 +127,12 @@ def _so_far(topics: Sequence[Topic], decision: Decision, old: str) -> list[tuple
     if decision.held_back == "dropped":
         reason = f"the votes are settled, but more than {MAX_DROPPED:.0%} of questions were dropped"
         lines.append(("Held back", reason))
+    if decision.held_back == "scoring":
+        reason = (
+            "the review found that the scoring hides more than half of any difference. "
+            "Start a new check with a better judge or clearer references"
+        )
+        lines.append(("Held back", reason))
     return lines
 
 
@@ -114,11 +141,13 @@ def report_check(check: Check, stopped: str | None = None) -> Report:
     plan = check.plan
     topics, dropped = check.counted()
     extra = []
+    if scoring := _scoring(check):
+        extra.append(scoring)
     if cost := _cost(check):
         extra.append(("Cost", cost))
     if dropped:
         lines = ", ".join(str(check.questions.index(question) + 1) for question in dropped)
-        why = f"no answer in {STRIKES} rounds. Lines in questions.jsonl: {lines}"
+        why = f"no answer or no score in {STRIKES} rounds. Lines in questions.jsonl: {lines}"
         extra.append(("Dropped", f"{_count(len(dropped), 'question')} got {why}"))
     if plan.seen_before:
         note = "these answers were there to see before this bar was chosen, so the 5% limit on"
@@ -126,10 +155,15 @@ def report_check(check: Check, stopped: str | None = None) -> Report:
     if stopped:
         extra.append(("Stopped", f"{stopped}. Everything so far is saved"))
     result = report(
-        Rule(plan.bar), topics, *_short_names(plan.old, plan.new), dropped=len(dropped), extra=extra
+        Rule(plan.bar),
+        topics,
+        *_short_names(plan.old, plan.new),
+        dropped=len(dropped),
+        trust=check.trust,
+        extra=extra,
     )
     left = len(check.unfinished())
-    if result.verdict != "not_enough_data":
+    if result.verdict != "not_enough_data" or (check.trust and check.trust.kept < MIN_KEPT):
         return result
     if left:
         last = f"{left:,} of {_count(len(check.questions), 'question')} still to ask"
@@ -148,6 +182,12 @@ def describe(check: Check) -> str:
     ]
     hosts = sorted({model.address for model in plan.models.values()})
     lines.append(("They go to", " and ".join(hosts) + ", and nowhere else"))
+    tests = check.judge_tests()
+    if plan.judge:
+        right = sum(passes for _, _, passes in tests)
+        judged = sum(question.expect is None for question in check.questions)
+        test = f"First it is tested on {right} right and {len(tests) - right} wrong answers"
+        lines.append(("Judge", f"{plan.judge.name}, for {_count(judged, 'question')}. {test}"))
     settings = f"up to {plan.max_tokens:,} tokens per answer, " + (
         "each host's own temperature"
         if plan.temperature is None
@@ -156,7 +196,10 @@ def describe(check: Check) -> str:
     lines.append(("Settings", settings))
     waiting = check.unfinished()
     calls = {side: [q for q in waiting if not check.answer(side, q)] for side in SIDES}
-    total = sum(map(len, calls.values()))
+    # What the judge reads: the tests, and at most both answers to each question
+    material = [(q, text) for q, text, _ in tests if not check.grade(q, text)]
+    material += [(q, "") for q in waiting if q.expect is None for _ in SIDES]
+    total = sum(map(len, calls.values())) + len(material)
     saved = f", {len(check.answers):,} answers reused" if check.answers else ""
     lines.append(("Calls", f"at most {total:,}{saved}. It stops sooner if the verdict settles"))
     if plan.prices:
@@ -164,14 +207,69 @@ def describe(check: Check) -> str:
         usual = min(TYPICAL_ANSWER, plan.max_tokens)
         typical, most = (
             sum(_dollars(plan.prices[s], asked[s], len(calls[s]) * tokens) for s in SIDES)
+            + _judging(plan.prices.get("judge"), material, tokens)
             for tokens in (usual, plan.max_tokens)
         )
         cost = f"about {_money(typical)} if answers take {usual} tokens, {_money(most)}"
-        lines.append(("Cost", f"{cost} if every one is as long as allowed"))
+        cost += " if every one is as long as allowed"
+        if plan.judge and "judge" not in plan.prices:
+            cost += ". The judge is extra: give its price with --judge-price"
+        lines.append(("Cost", cost))
     else:
         lines.append(("Cost", "unknown. Give the prices with --old-price and --new-price"))
     old, new = _short_names(plan.old, plan.new)
     return f"PLAN LOCKED   {old} → {new}\n\n{_table(lines)}\n\n{odds_table(plan.bar)}"
+
+
+def _judging(
+    price: Sequence[float] | None, material: list[tuple[Question, str]], answer_tokens: int
+) -> float:
+    """Dollars for the judge to read this material, if answers have that many tokens."""
+    if not price:
+        return 0.0
+    read_tokens = sum(
+        estimate_tokens(INSTRUCTIONS + question.prompt + (question.reference or ""))
+        + (estimate_tokens(text) if text else answer_tokens)
+        for question, text in material
+    )
+    return _dollars(price, read_tokens, len(material) * min(TYPICAL_ANSWER, answer_tokens))
+
+
+def judge_failed(check: Check, mistakes: list[tuple[Question, str, bool]]) -> str:
+    """Name the tests the judge got wrong, because the reference may be at fault."""
+    kinds = []
+    for passes, what in ((True, "failed the reference answer"), (False, "passed a wrong answer")):
+        lines = sorted(check.questions.index(q) + 1 for q, _, p in mistakes if p is passes)
+        if lines:
+            kinds.append(f"{what} to {_count(len(lines), 'question')} (lines {_list(lines)})")
+    return (
+        f"the judge {' and '.join(kinds)} in questions.jsonl, so its word cannot count. "
+        "If those references are clear, start a new check with another judge"
+    )
+
+
+def _scoring(check: Check) -> tuple[str, str] | None:
+    """Who scored the answers, and whether anyone has looked over the scorer's shoulder."""
+    trust, judge = check.trust, check.plan.judge
+    if trust:
+        rates = (
+            f"It passes about {trust.passes_right:.0%} of right answers and fails about "
+            f"{trust.fails_wrong:.0%} of wrong ones"
+        )
+        agreed = f"{trust.agreed} of {_count(trust.marked, 'answer')}"
+        return ("Scoring", f"agreed with your review on {agreed}. {rates}")
+    if not judge:
+        return None
+    if mistakes := check.judge_mistakes():
+        return ("Judge", judge_failed(check, mistakes))
+    if mistakes is None:
+        return ("Judge", f"{judge.name} has not finished its test yet")
+    advice = "Its mistakes hide differences: run `switchcheck review`"
+    return ("Judge", f"{judge.name} passed its test, but nobody has reviewed it. {advice}")
+
+
+def _list(numbers: list[int]) -> str:
+    return ", ".join(map(str, numbers))
 
 
 def odds_table(yours: float | None = None) -> str:

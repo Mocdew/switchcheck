@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from switchcheck.judge import INSTRUCTIONS
 from switchcheck.problem import Problem
 from switchcheck.score import normalize
 
@@ -76,9 +77,12 @@ class Model:
 
 @dataclass(frozen=True)
 class Question:
+    """Rules score it if there is an `expect`. Otherwise the judge compares with `reference`."""
+
     prompt: str
-    expect: list[str | list[str]]
+    expect: list[str | list[str]] | None = None
     group: str | None = None
+    reference: str | None = None
 
     @property
     def topic(self) -> tuple[str, str]:
@@ -101,10 +105,13 @@ class Plan:
     # Dollars per million tokens, as {"as_of": date, "old": [in, out], "new": [in, out]}. Not
     # locked, because they never touch the verdict: correct them in plan.json at any time.
     prices: dict[str, Any] | None = None
+    judge: Model | None = None
+    judge_temperature: float | None = None
 
     @cached_property
     def models(self) -> dict[str, Model]:
-        return {"old": self.old, "new": self.new}
+        judge = {"judge": self.judge} if self.judge else {}
+        return {"old": self.old, "new": self.new, **judge}
 
     def key(self, side: str, prompt: str) -> str:
         """Names an answer by everything that shapes it, so that other checks can reuse it."""
@@ -114,8 +121,22 @@ class Plan:
         parts = [model.name, model.url, prompt, self.max_tokens, self.temperature, copy]
         return _hash(json.dumps(parts))[:24]
 
+    def grade_key(self, question: Question, text: str) -> str:
+        """Names a grade by the judge and by all it was shown. The same words get the same grade."""
+        judge = (self.judge.name, self.judge.url) if self.judge else ()
+        shown = [question.prompt, question.reference, text]
+        return _hash(json.dumps([*judge, self.judge_temperature, INSTRUCTIONS, *shown]))[:24]
+
+    def mark_key(self, question: Question, text: str) -> str:
+        """Names a person's mark, which holds for any check with this question and answer."""
+        return _hash(
+            json.dumps(["mark", question.prompt, question.expect, question.reference, text])
+        )[:24]
+
     def dumps(self) -> str:
         fields = asdict(self)
+        if not self.judge:  # As in plans from before there was a judge
+            del fields["judge"], fields["judge_temperature"]
         locked = {name: value for name, value in fields.items() if name != "prices"}
         lock = _hash(json.dumps(locked, sort_keys=True))
         return json.dumps({"version": VERSION, **fields, "lock": lock}, indent=2) + "\n"
@@ -128,6 +149,8 @@ class Plan:
             if version != VERSION:
                 raise Problem(f"plan.json has version {version}, and this is version {VERSION}")
             models = {side: Model(**fields.pop(side)) for side in ("old", "new")}
+            if judge := fields.pop("judge", None):
+                models["judge"] = Model(**judge)
             plan = cls(**models, **fields)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise Problem(f"plan.json is damaged: {error}") from error
@@ -139,8 +162,8 @@ class Plan:
         return plan
 
 
-def load_questions(path: Path) -> list[dict[str, Any]]:
-    """Read questions and check that rules can score every one of them."""
+def load_questions(path: Path, *, judged: bool) -> list[dict[str, Any]]:
+    """Read questions and check that every one of them can be scored."""
     rows = []
     seen: dict[str, int] = {}
     # Not splitlines(): it also breaks on characters that JSON leaves alone, such as U+2028.
@@ -152,7 +175,7 @@ def load_questions(path: Path) -> list[dict[str, Any]]:
             row = json.loads(line)
         except ValueError as error:
             raise Problem(f"{where}: not valid JSON ({error})") from error
-        _check_question(row, where)
+        _check_question(row, where, judged)
         if first := seen.get(row["prompt"]):
             raise Problem(f"{where}: the same prompt as line {first}")
         seen[row["prompt"]] = number
@@ -162,14 +185,25 @@ def load_questions(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _check_question(row: Any, where: str) -> None:
+def _check_question(row: Any, where: str, judged: bool) -> None:
     if not isinstance(row, dict) or not _is_text(row.get("prompt")):
         raise Problem(f"{where}: needs a 'prompt'")
+    if row.get("group") is not None and not _is_text(row["group"]):
+        raise Problem(f"{where}: 'group' must be text")
+    if row.get("reference") is not None and not _is_text(row["reference"]):
+        raise Problem(f"{where}: 'reference' must be text")
     if row.get("expect") is None:
-        raise Problem(
-            f"{where}: needs 'expect', the facts a right answer contains. "
-            "Questions without it need the judge, which is not built yet"
-        )
+        if row.get("reference") is None:
+            raise Problem(
+                f"{where}: needs 'expect', the facts a right answer contains, or 'reference', "
+                "a right answer for the judge to compare with"
+            )
+        if not judged:
+            raise Problem(
+                f"{where}: has a 'reference' but no 'expect', so it needs a judge. "
+                "Choose one with --judge when you make the plan"
+            )
+        return
     facts = row["expect"]
     ways = [
         way
@@ -178,8 +212,6 @@ def _check_question(row: Any, where: str) -> None:
     ]
     if not ways or not all(map(_is_text, ways)):
         raise Problem(f"{where}: 'expect' must be a list of facts, such as [\"30 days\"]")
-    if row.get("group") is not None and not _is_text(row["group"]):
-        raise Problem(f"{where}: 'group' must be text")
 
 
 def _is_text(value: Any) -> bool:
@@ -187,7 +219,7 @@ def _is_text(value: Any) -> bool:
 
 
 def as_question(row: dict[str, Any]) -> Question:
-    return Question(row["prompt"], row["expect"], row.get("group"))
+    return Question(row["prompt"], row.get("expect"), row.get("group"), row.get("reference"))
 
 
 def shuffled(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:

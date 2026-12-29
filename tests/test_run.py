@@ -14,60 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from fake_host import FakeHost, reply
-from switchcheck import run as running
-from switchcheck.cli import main
+from fake_host import reply, right
 
 COMMAND = Path(sysconfig.get_path("scripts")) / "switchcheck"
-
-
-def right(model: str, prompt: str, count: int) -> dict:
-    return reply(f"It is fact{prompt.split()[-1]}.")
-
-
-class Bench:
-    """A folder to work in, and a host that can be told how to behave."""
-
-    def __init__(self, folder: Path, capsys) -> None:
-        self.root, self.folder, self.capsys = folder, folder / "check", capsys
-        self.host = FakeHost(right)
-
-    def questions(self, count: int, *, start: int = 0, name: str = "q.jsonl", **more) -> Path:
-        rows = [
-            {"prompt": f"Question {n}", "expect": [f"fact{n}"], **more}
-            for n in range(start, start + count)
-        ]
-        path = self.root / name
-        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        return path
-
-    def command(self, *words: object) -> tuple[int, str]:
-        code = main([str(word) for word in words])
-        printed = self.capsys.readouterr()
-        return code, printed.out + printed.err
-
-    def plan(self, questions: Path, *options: object, folder: Path | None = None, **models):
-        return self.command(
-            *("plan", folder or self.folder, "--questions", questions),
-            *("--old", models.get("old", "fake/big"), "--new", models.get("new", "fake/small")),
-            *("--bar", models.get("bar", "-0.05"), "--host", f"fake={self.host.url}", *options),
-        )
-
-    def run(self, *options: object, folder: Path | None = None) -> tuple[int, str]:
-        return self.command("run", folder or self.folder, *options)
-
-    def saved(self, folder: Path | None = None) -> list[dict]:
-        path = (folder or self.folder) / "answers.jsonl"
-        return [json.loads(line) for line in path.read_text().splitlines()]
-
-
-@pytest.fixture
-def bench(tmp_path, capsys, monkeypatch):
-    monkeypatch.setattr(running, "BACKOFF", (0.01, 0.01))
-    monkeypatch.delenv("FAKE_API_KEY", raising=False)
-    bench = Bench(tmp_path, capsys)
-    yield bench
-    bench.host.close()
 
 
 # -- plan --------------------------------------------------------------------------------------
@@ -303,7 +252,7 @@ def test_a_question_that_never_gets_an_answer_is_dropped(bench):
     bench.plan(bench.questions(150))
     code, text = bench.run()
     assert code == 0
-    assert "1 question got no answer in 3 rounds" in text
+    assert "1 question got no answer or no score in 3 rounds" in text
     line = int(re.search(r"Lines in questions.jsonl: (\d+)", text)[1])
     assert first in (bench.folder / "questions.jsonl").read_text().splitlines()[line - 1]
     assert bench.host.calls["small", first] == 9  # 3 rounds of 3 tries
@@ -323,7 +272,7 @@ def test_an_outage_drops_nothing(bench):
     bench.plan(bench.questions(20))
     for _ in range(4):
         code, text = bench.run()
-        assert code == 20 and "has not answered a single question" in text
+        assert code == 20 and "has not given a single usable answer" in text
     assert not bench.saved()
     bench.host.behave = right
     assert "Stopped" in bench.run("--limit", 18)[1]

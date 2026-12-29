@@ -6,6 +6,8 @@ The scripts behind the simulated numbers in [DESIGN.md](../DESIGN.md). Nothing i
 | :--- | :--- | ---: |
 | `design_numbers.py` | How many questions a verdict takes, and what happens when questions share topics | 15 seconds |
 | `forecast_honesty.py` | What the forecast says, against what then happens | 5 minutes |
+| `judge_mistakes.py` | How often a judge's mistakes lead to a wrong "switch" | 10 seconds |
+| `review_sample.py` | Whether a review of 20 matching questions is enough | 1 minute |
 | `numpy_speed.py` | A forecast in Rust and in NumPy | 20 seconds |
 
 ```bash

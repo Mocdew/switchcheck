@@ -16,6 +16,10 @@ def reply(text: str | None, *, model: str = "", finish: str = "stop") -> dict:
     }
 
 
+def right(model: str, prompt: str, count: int) -> dict:
+    return reply(f"It is fact{prompt.split()[-1]}.")
+
+
 class FakeHost:
     """`behave(model, prompt, count)` returns a reply, or (status, headers, body) for trouble.
 
@@ -32,7 +36,7 @@ class FakeHost:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                model, prompt = body["model"], body["messages"][0]["content"]
+                model, prompt = body["model"], body["messages"][-1]["content"]
                 with lock:
                     host.calls[model, prompt] += 1
                     count = host.calls[model, prompt]

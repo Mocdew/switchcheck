@@ -25,13 +25,20 @@ def contains(answer: str, fact: str) -> bool:
     return re.search(pattern, normalize(answer)) is not None
 
 
-def score(answer: str, finish: str | None, expect: list[str | list[str]]) -> float:
-    """1 if every fact appears, else 0. A list inside `expect` holds different ways to say one fact.
+def told(text: str) -> str:
+    """What a user would read: the text without any reasoning before it."""
+    return _THINKING.sub("", text)
 
-    An empty, refused or cut-off answer fails, as it would for a user.
-    """
-    if finish in ("length", "content_filter"):
+
+def usable(answer: str, finish: str | None) -> bool:
+    """An empty, refused or cut-off answer fails unread, as it would for a user."""
+    return finish not in ("length", "content_filter") and bool(told(answer).strip())
+
+
+def score(answer: str, finish: str | None, expect: list[str | list[str]]) -> float:
+    """1 if every fact appears, else 0. A list inside `expect` holds different ways to say one fact."""
+    if not usable(answer, finish):
         return 0.0
-    told = _THINKING.sub("", answer)
+    text = told(answer)
     ways = ([fact] if isinstance(fact, str) else fact for fact in expect)
-    return float(all(any(contains(told, way) for way in fact) for fact in ways))
+    return float(all(any(contains(text, way) for way in fact) for fact in ways))

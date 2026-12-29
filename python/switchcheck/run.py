@@ -12,8 +12,8 @@ from switchcheck import client
 from switchcheck._core import Rule
 from switchcheck.client import CallError
 from switchcheck.plan import Question
-from switchcheck.report import decide
-from switchcheck.store import SIDES, Check
+from switchcheck.report import decide, judge_failed
+from switchcheck.store import SIDES, Answer, Check, Grade
 
 BATCH = 10  # Questions between looks at the verdict
 BACKOFF = (1.0, 4.0)  # Seconds before each new try after an error
@@ -28,7 +28,7 @@ class _Host:
 
     resume_at: float = 0.0
     failed_in_a_row: int = 0
-    failures: list[tuple[Question, str]] = field(default_factory=list)
+    failures: list[tuple[str, str]] = field(default_factory=list)
 
 
 def run(
@@ -40,10 +40,12 @@ def run(
     rule = Rule(check.plan.bar)
     with check.writing():
         asker = _Asker(check, parallel)
+        if stopped := _test_judge(check, asker, progress):
+            return stopped
         already = len(check.unfinished())
         while True:
             topics, dropped = check.counted()
-            if decide(rule, topics, len(dropped)).final:
+            if decide(rule, topics, len(dropped), check.trust).final:
                 return None
             waiting = check.unfinished()
             asked = already - len(waiting)
@@ -52,11 +54,36 @@ def run(
                 return None
             if not batch:
                 return f"asked {asked:,} questions, the --limit for this run"
-            asker.ask(batch)
+            asker.answers(batch)
+            asker.grades([(q, text) for q in batch for text in check.ungraded(q)])
             left = len(check.unfinished())
             progress(f"{len(check.questions) - left:,} of {len(check.questions):,} questions done")
             if asker.stopped:
                 return asker.stopped
+
+
+def _test_judge(check: Check, asker: _Asker, progress: Callable[[str], None]) -> str | None:
+    """Give the judge answers that are known to be right and wrong, before paying for any others.
+    Returns why the run cannot go on, if so."""
+    waiting = [(q, text) for q, text, _ in check.judge_tests() if not check.grade(q, text)]
+    if waiting:
+        progress(f"Testing the judge on {len(waiting)} answers that are known to be right or wrong")
+        asker.grades(waiting)
+    if asker.stopped:
+        return asker.stopped
+    mistakes = check.judge_mistakes()
+    if mistakes is None:
+        return "the judge did not finish its test. Run it again to go on"
+    return judge_failed(check, mistakes) if mistakes else None
+
+
+@dataclass(frozen=True)
+class _Call:
+    """One call to make. `role` is old, new or judge."""
+
+    role: str
+    key: str
+    make: Callable[[], Answer | Grade]
 
 
 class _Asker:
@@ -66,21 +93,46 @@ class _Asker:
         self.stopped: str | None = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._hosts = {side: _Host() for side in SIDES}
+        self._hosts = {role: _Host() for role in check.plan.models}
         self._ids: dict[str, str | None] = {}
         for side in SIDES:
             saved = (check.answer(side, question) for question in check.questions)
             self._ids[side] = next((a.model_id for a in saved if a and a.model_id), None)
+        judge = check.plan.judge
+        grades = (g for g in check.grades.values() if judge and g.judge == judge.name)
+        self._ids["judge"] = next((g.model_id for g in grades if g.model_id), None)
 
-    def ask(self, batch: list[Question]) -> None:
-        """Get both models' answers. Each one is saved as soon as it arrives."""
-        pools = {side: ThreadPoolExecutor(self.parallel) for side in SIDES}
-        jobs = [
-            pools[side].submit(self._answer, side, question)
-            for question in batch
-            for side in SIDES
-            if not self.check.answer(side, question)
-        ]
+    def answers(self, batch: list[Question]) -> None:
+        """Get both models' answers."""
+        self._make(
+            [
+                self._answer(side, question)
+                for question in batch
+                for side in SIDES
+                if not self.check.answer(side, question)
+            ]
+        )
+
+    def grades(self, work: list[tuple[Question, str]]) -> None:
+        """Get the judge's word on (question, answer) pairs."""
+        self._make([self._grade(question, text) for question, text in work])
+
+    def _answer(self, side: str, question: Question) -> _Call:
+        plan = self.check.plan
+        key = plan.key(side, question.prompt)
+        return _Call(side, key, lambda: client.ask(plan, side, question.prompt))
+
+    def _grade(self, question: Question, text: str) -> _Call:
+        plan = self.check.plan
+        key = plan.grade_key(question, text)
+        return _Call("judge", key, lambda: client.grade(plan, question, text))
+
+    def _make(self, calls: list[_Call]) -> None:
+        """Make the calls. Each result is saved as soon as it arrives."""
+        if self.stopped or not calls:
+            return
+        pools = {role: ThreadPoolExecutor(self.parallel) for role in self._hosts}
+        jobs = [pools[call.role].submit(self._try, call) for call in calls]
         try:
             for job in jobs:
                 job.result()
@@ -90,13 +142,13 @@ class _Asker:
         finally:
             for pool in pools.values():
                 pool.shutdown(cancel_futures=self._stop.is_set())
-        for side, host in self._hosts.items():
+        for role, host in self._hosts.items():
             if host.failed_in_a_row and not self.stopped:
-                self._check_on_host(side)
-        for side, host in self._hosts.items():
+                self._check_on_host(role)
+        for role, host in self._hosts.items():
             if not self.stopped:
-                for question, error in host.failures:
-                    self.check.strike(side, question, error)
+                for key, error in host.failures:
+                    self.check.strike(role, key, error)
             host.failures.clear()
 
     def _halt(self, reason: str) -> None:
@@ -104,15 +156,15 @@ class _Asker:
             self.stopped = self.stopped or reason
         self._stop.set()
 
-    def _answer(self, side: str, question: Question) -> None:
-        host, name = self._hosts[side], self.check.plan.models[side].name
+    def _try(self, call: _Call) -> None:
+        host, name = self._hosts[call.role], self.check.plan.models[call.role].name
         tries = limited = 0
         while not self._stop.is_set():
             if (wait := host.resume_at - time.monotonic()) > 0:
                 self._stop.wait(wait)
                 continue
             try:
-                answer = client.ask(self.check.plan, side, question.prompt)
+                result = call.make()
             except CallError as error:
                 if error.status == 429:
                     limited += 1
@@ -123,51 +175,61 @@ class _Asker:
                     continue
                 if error.status in (401, 402, 403, 404) or 300 <= (error.status or 0) < 400:
                     return self._halt(f"{name} refused the call ({error})")
-                worth_another_try = error.status is None or error.status >= 500
-                if (worth_another_try or error.status == 408) and tries < len(BACKOFF):
+                worth_another_try = error.status in (None, 200, 408) or error.status >= 500
+                if worth_another_try and tries < len(BACKOFF):
                     self._stop.wait(BACKOFF[tries])
                     tries += 1
                     continue
                 if error.status is None:
                     return self._halt(f"{name}: {error}")
-                return self._no_answer(side, question, str(error))
+                return self._no_result(call, str(error))
             with self._lock:
-                expected = self._ids[side] = self._ids[side] or answer.model_id
+                expected = self._ids[call.role] = self._ids[call.role] or result.model_id
                 host.failed_in_a_row = 0
-            if answer.model_id and answer.model_id != expected:
+            if result.model_id and result.model_id != expected:
                 return self._halt(
                     f"the host changed the model behind {name}, from {expected} to "
-                    f"{answer.model_id}. Answers from both cannot be mixed: start a new check"
+                    f"{result.model_id}. Results from both cannot be mixed: start a new check"
                 )
-            return self.check.save(answer)
+            return self.check.save(result)
         return None
 
-    def _no_answer(self, side: str, question: Question, error: str) -> None:
-        host = self._hosts[side]
+    def _no_result(self, call: _Call, error: str) -> None:
+        host = self._hosts[call.role]
         with self._lock:
-            host.failures.append((question, error))
+            host.failures.append((call.key, error))
             host.failed_in_a_row += 1
             suspicious = host.failed_in_a_row % SUSPICIOUS == 0
         if suspicious:
-            self._check_on_host(side)
+            self._check_on_host(call.role)
 
-    def _check_on_host(self, side: str) -> None:
+    def _known(self, role: str) -> _Call | None:
+        """A call that this host has answered before."""
+        check = self.check
+        if role != "judge":
+            answered = (q for q in check.questions if check.answer(role, q))
+            return next((self._answer(role, q) for q in answered), None)
+        tests = ((q, text) for q, text, _ in check.judge_tests() if check.grade(q, text))
+        return next((self._grade(q, text) for q, text in tests), None)
+
+    def _check_on_host(self, role: str) -> None:
         """Is the host down, or are these questions the trouble? Ask one it has answered before.
 
         This costs one call, but without it an outage would drop good questions, or a few bad ones
         would look like an outage and block the check for ever.
         """
-        host, name = self._hosts[side], self.check.plan.models[side].name
-        known = next((q for q in self.check.questions if self.check.answer(side, q)), None)
+        host, name = self._hosts[role], self.check.plan.models[role].name
+        known = self._known(role)
         try:
             if known:
-                client.ask(self.check.plan, side, known.prompt)
+                known.make()
         except CallError as error:
-            if error.status != 429:  # Only a host that is up can say "too many"
+            # A host that says "too many", or a judge that rambles, is at least up
+            if error.status not in (200, 429):
                 return self._halt(f"{name} is not answering ({error})")
         if not known:
             _, error = host.failures[-1]
-            return self._halt(f"{name} has not answered a single question ({error})")
+            return self._halt(f"{name} has not given a single usable answer ({error})")
         with self._lock:
             host.failed_in_a_row = 0
         return None

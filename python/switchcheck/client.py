@@ -11,17 +11,20 @@ import urllib.request
 from datetime import UTC, datetime
 from typing import Any
 
-from switchcheck.plan import Model, Plan
+from switchcheck import judge
+from switchcheck.plan import Model, Plan, Question
 from switchcheck.problem import Problem
-from switchcheck.store import Answer
+from switchcheck.store import Answer, Grade
 
 TIMEOUT = 120.0
+JUDGE_TOKENS = 2048  # Room for a judge that reasons first
 # These hosts replaced `max_tokens` with a new name. The others still use the old one.
 RENAMED_LIMIT = {"cerebras", "groq", "openai"}
 
 
 class CallError(Exception):
-    """A call that brought no answer. `status` is None if the host never replied."""
+    """A call that brought nothing to use. `status` is None if the host never replied, and 200 if it
+    did but the judge's reply made no sense."""
 
     def __init__(self, message: str, status: int | None = None, wait: float | None = None) -> None:
         super().__init__(message)
@@ -47,15 +50,36 @@ def api_key(model: Model) -> str | None:
 
 
 def ask(plan: Plan, side: str, prompt: str) -> Answer:
-    model = plan.models[side]
+    messages = [{"role": "user", "content": prompt}]
+    reply = _chat(plan.models[side], messages, plan.max_tokens, plan.temperature)
+    return Answer(key=plan.key(side, prompt), model=plan.models[side].name, **reply)
+
+
+def grade(plan: Plan, question: Question, text: str) -> Grade:
+    """Ask the judge whether `text` answers the question as the reference does."""
+    messages = judge.messages(question.prompt, question.reference or "", text)
+    reply = _chat(plan.models["judge"], messages, JUDGE_TOKENS, plan.judge_temperature)
+    said = reply.pop("text")
+    try:
+        passed, reason = judge.parse(said)
+    except ValueError as error:
+        raise CallError(f"unreadable reply: {said[-200:]!r}", 200) from error
+    key = plan.grade_key(question, text)
+    return Grade(key=key, judge=plan.models["judge"].name, passed=passed, reason=reason, **reply)
+
+
+def _chat(
+    model: Model, messages: list[dict[str, str]], max_tokens: int, temperature: float | None
+) -> dict[str, Any]:
+    """Send one chat request and return the parts of the reply worth keeping."""
     limit = "max_completion_tokens" if model.host in RENAMED_LIMIT else "max_tokens"
     body: dict[str, Any] = {
         "model": model.id,
-        "messages": [{"role": "user", "content": prompt}],
-        limit: plan.max_tokens,
+        "messages": messages,
+        limit: max_tokens,
     }
-    if plan.temperature is not None:
-        body["temperature"] = plan.temperature
+    if temperature is not None:
+        body["temperature"] = temperature
     # Some hosts turn away Python's default user agent.
     headers = {"Content-Type": "application/json", "User-Agent": "switchcheck"}
     if key := api_key(model):
@@ -71,18 +95,17 @@ def ask(plan: Plan, side: str, prompt: str) -> Answer:
         choice = reply["choices"][0]
         text = choice["message"].get("content") or ""
         usage = reply.get("usage") or {}
-        return Answer(
-            key=plan.key(side, prompt),
-            model=model.name,
-            text=text,
-            finish=choice.get("finish_reason"),
-            prompt_tokens=int(usage.get("prompt_tokens") or estimate_tokens(prompt)),
-            completion_tokens=int(usage.get("completion_tokens") or estimate_tokens(text)),
-            seconds=seconds,
-            model_id=reply.get("model"),
-            fingerprint=reply.get("system_fingerprint"),
-            asked_at=asked_at,
-        )
+        sent = sum(estimate_tokens(message["content"]) for message in messages)
+        return {
+            "text": text,
+            "finish": choice.get("finish_reason"),
+            "prompt_tokens": int(usage.get("prompt_tokens") or sent),
+            "completion_tokens": int(usage.get("completion_tokens") or estimate_tokens(text)),
+            "seconds": seconds,
+            "model_id": reply.get("model"),
+            "fingerprint": reply.get("system_fingerprint"),
+            "asked_at": asked_at,
+        }
     except (KeyError, IndexError, TypeError, AttributeError, ValueError) as error:
         raise CallError(f"unexpected reply: {json.dumps(reply)[:200]}", 502) from error
 

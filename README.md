@@ -4,7 +4,7 @@ Should you switch to another model? `switchcheck` answers **switch**, **don't sw
 
 A **vote** is the new model's score minus the old model's on one topic. With pass or fail scoring it is 1, 0 or -1.
 
-**Status:** it asks both models your questions, scores the answers by rules and stops when the verdict is settled. It also reads results you already have. A judge for answers that rules cannot score comes next: see the [build order](DESIGN.md#build-order).
+**Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have. Questions without a reference answer come next: see the [build order](DESIGN.md#build-order).
 
 `run` has only been tested against a fake host so far, never a real one.
 
@@ -15,9 +15,11 @@ A **vote** is the new model's score minus the old model's on one topic. With pas
 ```json
 {"prompt": "How long do I have to return an item?", "expect": ["30 days"], "group": "returns-policy"}
 {"prompt": "Do you ship to Norway?", "expect": [["yes", "we do"], "5 to 7 days"]}
+{"prompt": "Why was my refund smaller than the price?", "reference": "Return shipping of $5 is taken off the refund."}
 ```
 
 - **`expect`** lists the facts a right answer contains. All of them must appear, as whole words. An inner list holds different ways to say one fact.
+- **`reference`** is a right answer in your own words. A [judge](#use-a-judge) compares each answer with it. If a question has both, `expect` decides and the judge is not asked.
 - **`group`** is optional. Questions about the same document share one vote.
 
 Rules only look for the words, so "it is not 30 days" would pass. Choose facts that a wrong answer would not contain.
@@ -47,11 +49,34 @@ Stop it whenever you like. Every answer is saved as it arrives, and a saved answ
 | Read the saved answers again, with no model calls | `switchcheck verdict checks/small` |
 | Add questions, on new topics only | `switchcheck plan checks/small --add more.jsonl` |
 | Try a third model, or another bar, without asking again | `switchcheck plan` with a new folder and `--reuse checks/small` |
+| Measure the scoring against your own judgment | `switchcheck review checks/small` |
 | Use a host that is not built in | `--host NAME=URL`, with its key in `NAME_API_KEY` |
 
 Built-in hosts are `cerebras`, `groq`, `ollama`, `openai` and `openrouter`.
 
 `run` and `verdict` exit with 0 for switch, 10 for don't switch, 20 for not enough data yet, and 2 for a problem you can fix.
+
+## Use a judge
+
+Questions with a `reference` but no `expect` need a third model as judge. Name it in the plan:
+
+```bash
+uv run switchcheck plan checks/judged --questions questions.jsonl --old groq/openai/gpt-oss-120b --new groq/openai/gpt-oss-20b --judge groq/qwen/qwen3.8-27b --bar -0.05
+```
+
+- **It is blind.** It sees the question, your reference and one answer, never the model's name.
+- **It is tested first**, on up to 20 right and 20 wrong answers made from your references. One mistake stops the run before either model is asked, and the report names the lines.
+- **It cannot be one of the two models.**
+
+**Then review it.** The test only catches a judge that is plainly careless. A judge that lets some wrong answers pass makes the models look alike, and that reads as "switch":
+
+```bash
+uv run switchcheck review checks/judged
+```
+
+You mark every question where the scores differ and 20 where they match, without seeing the model or the score. Then the bar shrinks to make up for the mistakes you found, so a settled check may need more questions: run it again. If the scoring hides more than half of any difference, the check gives no verdict.
+
+In simulation, a judge that misses 4 in 10 wrong answers gave a wrong "switch" 43% of the time without a review, and 5% with one. **Until you review, the 5% limit does not hold for judged answers.**
 
 ## Read results you already have
 

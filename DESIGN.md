@@ -1,6 +1,6 @@
 # Design: model-switch checker
 
-**Status: steps 1 to 3 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, and `plan` and `run` with rule-scored questions. The judge, `review` and the browser page are still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
+**Status: steps 1 to 4 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, `plan`, `run`, the blind judge and `review`. Side-by-side judging and the browser page are still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
 
 You give it your own questions, the model you use now and a model you are considering. It answers **switch**, **don't switch** or **not enough data yet**, and says how likely more questions are to settle it.
 
@@ -35,9 +35,9 @@ Four commands:
 | Command | Purpose |
 | :--- | :--- |
 | `plan` | Check the inputs, show the odds and the cost, lock the rules. **Built** |
-| `run` | Ask, score and stop when settled. Safe to kill and rerun. **Built** for rule-scored questions |
+| `run` | Ask, score and stop when settled. Safe to kill and rerun. **Built**, except side by side |
 | `verdict` | Read saved results, with no model calls. **Built**, for a check's folder or a CSV file of old and new scores |
-| `review` | Show the questions where the two models' results differ |
+| `review` | Let a person mark some answers, to measure the scoring. **Built** |
 
 `run` and `verdict` exit with 0 for switch, 10 for don't switch and 20 for not enough data yet. Errors keep 1 and 2, so a crash in CI can never pass for a verdict.
 
@@ -124,7 +124,7 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | `plan` | Python | Check inputs, show the odds, lock the rules | Built |
 | `client`, `run` | Python | Call both models within their limits, resume after a stop | Built |
-| `score` | Python | Rules first, then a blind judge | Rules built, from [checks.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/checks.py). For the judge: [judge.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/judge.py) |
+| `score`, `judge`, `review` | Python | Rules or a blind judge, and a person to check them | Built, from [checks.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/checks.py). For the judge: [judge.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/judge.py) |
 | `store` | Python | Append-only files with one writer | Built, from [jsonl.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/jsonl.py) |
 | `core` | Rust | Verdict, range, forecast and odds | Built, in `crates/core` |
 | `results` | Python | Read a CSV file of scores you already have | Built |
@@ -194,7 +194,8 @@ checks/gpt-oss-20b/
   plan.json        the bar, models, settings and prices, locked before the first call
   questions.jsonl  your questions, in asking order
   answers.jsonl    one line per model call: text, tokens, time, model ID returned
-  scores.jsonl     comes with the judge: score, judge, reason. Rules are free, so they run again each time
+  scores.jsonl     one line per judge call: pass or fail, reason, tokens. Rules are free, so they run again each time
+  review.jsonl     your marks, and what each finished review found
 ```
 
 - **Order:** groups are shuffled once, when the plan is locked. A group's vote counts when all its questions are finished. Questions added later go to the end and must be on new topics.
@@ -210,8 +211,8 @@ checks/gpt-oss-20b/
 
 Only `prompt` is required. For RAG, put the retrieved text in the prompt so both models read the same text.
 
-1. **`expect`:** the listed facts must appear. Free, no judge. Built: until step 4, `plan` refuses questions without it.
-2. **`reference`:** a judge passes or fails each answer without knowing which model wrote it.
+1. **`expect`:** the listed facts must appear. Free, no judge. Built.
+2. **`reference`:** a judge passes or fails each answer without knowing which model wrote it. Built. Each answer gets its own call, so two answers with the same words always get the same score. If a question also has `expect`, that decides and the reference only helps to test the judge.
 3. **Neither:** a judge compares the two answers side by side, twice, with the order swapped. The vote counts only if both rounds agree. Otherwise it is 0.
 
 The first two can be mixed. Side by side needs its own check, because there the bar means "how often the new answer is preferred", not "how often it passes".
@@ -220,14 +221,33 @@ The first two can be mixed. Side by side needs its own check, because there the 
 
 | Trap | Guard |
 | :--- | :--- |
-| **A careless judge.** Its mistakes make the models look alike, and "alike" reads as "switch". If it is right 90% of the time, a true 6-point drop looks like 4.8 and clears a 5-point bar | The judge is neither model. First it must fail 20 answers to the wrong question and pass 20 reference answers. After `review`, the bar shrinks to match its measured accuracy: at 90%, 5 points become 4 |
+| **A careless judge.** Its mistakes make the models look alike, and "alike" reads as "switch". If it is right 90% of the time, a true 6-point drop looks like 4.8 and clears a 5-point bar | The judge is neither model. First it must fail 20 answers to the wrong question and pass 20 reference answers. After `review`, [the bar shrinks](#how-far-the-bar-shrinks) to match its measured mistakes. Built |
 | **Questions both models fail.** They look like agreement | Always show the share both failed (15 of 111 for top and cheap in v1). No "switch" if the old model passes under half: it reports "not enough data yet" and says why. Built |
 | **Repeated topics.** In simulation, counting groups of three closely related questions separately raised wrong "switch" verdicts to 16% | One vote per group |
 | **Fast answers arriving first.** They may be the easy ones | Count votes in asking order, up to the first unfinished question |
 | **Moving the bar after seeing results** | The plan is locked. A new bar starts a new check that reuses the answers, and the report says so |
 | **Questions unlike your real traffic** | No test can detect this. The report says the verdict covers questions like these |
 
-The judge matters most. In v1, all 14 questions where top and cheap differed depended at least partly on the judge, and in 12 of them the top model graded its own answer. `review` therefore shows every question where the results differ, plus 20 random ones where they match, to catch mistakes in both directions.
+The judge matters most. In v1, all 14 questions where top and cheap differed depended at least partly on the judge, and in 12 of them the top model graded its own answer. `review` therefore shows every question where the results differ, plus 20 random ones where they match, to catch mistakes in both directions. It hides the model and the score, so that the person is blind too.
+
+### How far the bar shrinks
+
+If the scoring passes a right answer with chance `a` and fails a wrong one with chance `b`, a true difference shrinks to `a + b - 1` of its size. The bar must shrink as much. For a judge that is right 90% of the time on both, 5 points become 4.
+
+One figure for accuracy is not enough. A lenient judge can be right 90% of the time and still miss most wrong answers. Three judges, all right 90% of the time, with a new model exactly at a 5-point bar:
+
+| Judge | Bar left alone | Shrunk by accuracy | Shrunk by `a + b - 1` |
+| :--- | ---: | ---: | ---: |
+| Even-handed | 11.9% | 3.8% | 3.8% |
+| Lenient: passes every right answer, fails 43% of wrong ones | 99.7% | 84.8% | 3.7% |
+| Strict: passes 88% of right answers, fails every wrong one | 6.8% | 2.9% | 3.8% |
+
+*Wrong "switch" verdicts within 5,000 questions.*
+
+- **The sample is weighted.** The 20 matching questions stand for all the matching ones. With 300 questions and four kinds of judge, wrong "switch" verdicts stayed between about 3.5% and 5.5%, against 5% to 43% without a review.
+- **The result is fixed** when a review is finished, so the bar does not move while questions are asked. A new review replaces it.
+- **Below one half, there is no verdict.** Scoring that hides more than half of any difference needs replacing.
+- **It assumes that the scoring treats both models alike.** Being blind helps, but a judge that prefers one model's style would still bend the result.
 
 ## When things go wrong
 
@@ -261,6 +281,11 @@ Built in step 3, against a fake host on the same machine:
 - **Trouble:** rate limits, quotas, bad keys, outages, questions that never get an answer and a model swapped behind its name.
 - **Rules:** answers that contain a fact, and answers that only seem to.
 
+Built in step 4:
+
+- **Judge:** it is blind, a careless one is turned away before anything else is paid, unreadable replies are never guessed at, and killed runs never pay it twice.
+- **Review:** it finds the mistakes of a lenient judge, leaves the bar alone for a perfect one, can stop and go on, and gives nothing away on the screen.
+
 Still to come, with the first real calls:
 
 - **Same model twice:** a live check of a model against itself, with a bar below zero, should not end in "don't switch".
@@ -274,7 +299,7 @@ Cargo.toml            the Rust workspace
 crates/core/          the maths, no input or output, with its tests
 crates/python/        PyO3 bindings
 pyproject.toml        the Python package, built by maturin
-python/switchcheck/   the package: plan.py, client.py, run.py, score.py, store.py, results.py, report.py, cli.py
+python/switchcheck/   the package: plan.py, client.py, run.py, score.py, judge.py, review.py, store.py, results.py, report.py, cli.py
 tests/                the NumPy twin, the v1 replay, the fake host and the commands' tests
 experiments/          the scripts behind the simulated numbers here
 ```
@@ -286,7 +311,7 @@ Nothing in `rag-aware-routing` changes, so its container, its Vercel function an
 1. **Rust core**, its NumPy twin and the simulation tests. **Built.** Wrong verdicts stay under 5% and the v1 replay matches.
 2. **`verdict` on results you already have**, from a file with old and new scores. Useful by itself, with no model calls. **Built**, for CSV files.
 3. **`plan` and `run`** with rule-scored questions. **Built**, but not yet tried on a real host.
-4. **The blind judge**, its checks and `review`.
+4. **The blind judge**, its checks and `review`. **Built**, but not yet tried on a real host.
 5. **Side-by-side judging** for questions without a reference answer.
 6. **The browser page.**
 
