@@ -12,9 +12,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from switchcheck import judge
-from switchcheck.plan import Model, Plan, Question
+from switchcheck.plan import Look, Model, Plan
 from switchcheck.problem import Problem
-from switchcheck.store import Answer, Grade
+from switchcheck.store import Answer, Choice, Grade
 
 TIMEOUT = 120.0
 JUDGE_TOKENS = 2048  # Room for a judge that reasons first
@@ -55,17 +55,23 @@ def ask(plan: Plan, side: str, prompt: str) -> Answer:
     return Answer(key=plan.key(side, prompt), model=plan.models[side].name, **reply)
 
 
-def grade(plan: Plan, question: Question, text: str) -> Grade:
-    """Ask the judge whether `text` answers the question as the reference does."""
-    messages = judge.messages(question.prompt, question.reference or "", text)
+def grade(plan: Plan, look: Look) -> Grade | Choice:
+    """Ask the judge whether an answer agrees with the reference, or which of two is better."""
+    question = look.question
+    messages = judge.messages(question.prompt, question.reference, look.first, look.second)
     reply = _chat(plan.models["judge"], messages, JUDGE_TOKENS, plan.judge_temperature)
     said = reply.pop("text")
     try:
-        passed, reason = judge.parse(said)
+        if look.second is None:
+            passed, reason = judge.parse(said)
+        else:
+            better, reason = judge.parse_choice(said)
     except ValueError as error:
         raise CallError(f"unreadable reply: {said[-200:]!r}", 200) from error
-    key = plan.grade_key(question, text)
-    return Grade(key=key, judge=plan.models["judge"].name, passed=passed, reason=reason, **reply)
+    same = {"key": plan.look_key(look), "judge": plan.models["judge"].name, "reason": reason}
+    if look.second is None:
+        return Grade(passed=passed, **same, **reply)
+    return Choice(better=better, **same, **reply)
 
 
 def _chat(

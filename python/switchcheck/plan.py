@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from switchcheck.judge import INSTRUCTIONS
+from switchcheck.judge import COMPARE, INSTRUCTIONS
 from switchcheck.problem import Problem
 from switchcheck.score import normalize
 
@@ -77,7 +77,8 @@ class Model:
 
 @dataclass(frozen=True)
 class Question:
-    """Rules score it if there is an `expect`. Otherwise the judge compares with `reference`."""
+    """Rules score it if there is an `expect`, and the judge if there is a `reference`. With
+    neither, the judge compares the two answers side by side."""
 
     prompt: str
     expect: list[str | list[str]] | None = None
@@ -88,6 +89,15 @@ class Question:
     def topic(self) -> tuple[str, str]:
         """Questions with the same topic share one vote."""
         return ("group", self.group) if self.group else ("prompt", self.prompt)
+
+
+@dataclass(frozen=True)
+class Look:
+    """What the judge is shown in one call: an answer, or two answers to compare."""
+
+    question: Question
+    first: str
+    second: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +117,8 @@ class Plan:
     prices: dict[str, Any] | None = None
     judge: Model | None = None
     judge_temperature: float | None = None
+    # True if votes say which answer is preferred, not which ones pass
+    side_by_side: bool = False
 
     @cached_property
     def models(self) -> dict[str, Model]:
@@ -121,22 +133,27 @@ class Plan:
         parts = [model.name, model.url, prompt, self.max_tokens, self.temperature, copy]
         return _hash(json.dumps(parts))[:24]
 
-    def grade_key(self, question: Question, text: str) -> str:
+    def look_key(self, look: Look) -> str:
         """Names a grade by the judge and by all it was shown. The same words get the same grade."""
         judge = (self.judge.name, self.judge.url) if self.judge else ()
-        shown = [question.prompt, question.reference, text]
-        return _hash(json.dumps([*judge, self.judge_temperature, INSTRUCTIONS, *shown]))[:24]
+        if look.second is None:
+            shown = [INSTRUCTIONS, look.question.prompt, look.question.reference, look.first]
+        else:
+            shown = [COMPARE, look.question.prompt, look.first, look.second]
+        return _hash(json.dumps([*judge, self.judge_temperature, *shown]))[:24]
 
-    def mark_key(self, question: Question, text: str) -> str:
-        """Names a person's mark, which holds for any check with this question and answer."""
+    def mark_key(self, question: Question, *texts: str) -> str:
+        """Names a person's mark, which holds for any check with this question and these answers."""
         return _hash(
-            json.dumps(["mark", question.prompt, question.expect, question.reference, text])
+            json.dumps(["mark", question.prompt, question.expect, question.reference, *texts])
         )[:24]
 
     def dumps(self) -> str:
         fields = asdict(self)
         if not self.judge:  # As in plans from before there was a judge
             del fields["judge"], fields["judge_temperature"]
+        if not self.side_by_side:
+            del fields["side_by_side"]
         locked = {name: value for name, value in fields.items() if name != "prices"}
         lock = _hash(json.dumps(locked, sort_keys=True))
         return json.dumps({"version": VERSION, **fields, "lock": lock}, indent=2) + "\n"
@@ -162,8 +179,12 @@ class Plan:
         return plan
 
 
-def load_questions(path: Path, *, judged: bool) -> list[dict[str, Any]]:
-    """Read questions and check that every one of them can be scored."""
+def load_questions(
+    path: Path, *, judged: bool, side_by_side: bool | None = None
+) -> list[dict[str, Any]]:
+    """Read questions and check that every one of them can be scored, and all in the same way.
+
+    `side_by_side` is None if the questions themselves decide."""
     rows = []
     seen: dict[str, int] = {}
     # Not splitlines(): it also breaks on characters that JSON leaves alone, such as U+2028.
@@ -180,9 +201,24 @@ def load_questions(path: Path, *, judged: bool) -> list[dict[str, Any]]:
             raise Problem(f"{where}: the same prompt as line {first}")
         seen[row["prompt"]] = number
         rows.append(row)
+        side_by_side = bare(row) if side_by_side is None else side_by_side
+        if bare(row) != side_by_side:
+            has = (
+                "neither 'expect' nor 'reference'" if bare(row) else "an 'expect' or a 'reference'"
+            )
+            raise Problem(
+                f"{where}: has {has}, unlike the questions before it. Side-by-side questions need "
+                "a check of their own, because there the bar means how often an answer is "
+                "preferred, not how often it passes"
+            )
     if not rows:
         raise Problem(f"{path} has no questions")
     return rows
+
+
+def bare(row: dict[str, Any]) -> bool:
+    """Nothing says what a right answer is, so two answers can only be compared."""
+    return row.get("expect") is None and row.get("reference") is None
 
 
 def _check_question(row: Any, where: str, judged: bool) -> None:
@@ -193,10 +229,11 @@ def _check_question(row: Any, where: str, judged: bool) -> None:
     if row.get("reference") is not None and not _is_text(row["reference"]):
         raise Problem(f"{where}: 'reference' must be text")
     if row.get("expect") is None:
-        if row.get("reference") is None:
+        if row.get("reference") is None and not judged:
             raise Problem(
-                f"{where}: needs 'expect', the facts a right answer contains, or 'reference', "
-                "a right answer for the judge to compare with"
+                f"{where}: needs 'expect', the facts a right answer contains. Without it, choose "
+                "a judge with --judge. It checks against a 'reference', a right answer in your "
+                "words, or compares the two answers if there is none"
             )
         if not judged:
             raise Problem(

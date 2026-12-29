@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 from switchcheck import client
 from switchcheck._core import Rule
 from switchcheck.client import CallError
-from switchcheck.plan import Question
+from switchcheck.plan import Look, Question
 from switchcheck.report import decide, judge_failed
-from switchcheck.store import SIDES, Answer, Check, Grade
+from switchcheck.store import SIDES, Answer, Check, Choice, Grade
 
 BATCH = 10  # Questions between looks at the verdict
 BACKOFF = (1.0, 4.0)  # Seconds before each new try after an error
@@ -40,12 +40,12 @@ def run(
     rule = Rule(check.plan.bar)
     with check.writing():
         asker = _Asker(check, parallel)
-        if stopped := _test_judge(check, asker, progress):
-            return stopped
         already = len(check.unfinished())
+        if stopped := _test_judge(check, asker, limit, progress):
+            return stopped
         while True:
             topics, dropped = check.counted()
-            if decide(rule, topics, len(dropped), check.trust).final:
+            if decide(rule, topics, len(dropped), check.trust, check.plan.side_by_side).final:
                 return None
             waiting = check.unfinished()
             asked = already - len(waiting)
@@ -55,19 +55,36 @@ def run(
             if not batch:
                 return f"asked {asked:,} questions, the --limit for this run"
             asker.answers(batch)
-            asker.grades([(q, text) for q in batch for text in check.ungraded(q)])
+            asker.grades([look for question in batch for look in check.ungraded(question)])
             left = len(check.unfinished())
             progress(f"{len(check.questions) - left:,} of {len(check.questions):,} questions done")
             if asker.stopped:
                 return asker.stopped
 
 
-def _test_judge(check: Check, asker: _Asker, progress: Callable[[str], None]) -> str | None:
+def _test_judge(
+    check: Check, asker: _Asker, limit: int | None, progress: Callable[[str], None]
+) -> str | None:
     """Give the judge answers that are known to be right and wrong, before paying for any others.
     Returns why the run cannot go on, if so."""
-    waiting = [(q, text) for q, text, _ in check.judge_tests() if not check.grade(q, text)]
+    asked = 0
+    while (needed := check.unanswered(check.test_pool())) and not asker.stopped:
+        if limit is not None and asked >= limit:
+            return f"asked {asked:,} questions, the --limit for this run"
+        batch = needed[: BATCH if limit is None else min(BATCH, limit - asked)]
+        progress(f"Getting {len(needed)} pairs of answers to test the judge with")
+        asker.answers(batch)
+        asked += len(batch)
+    if asker.stopped:
+        return asker.stopped
+    if check.test_pool() and not check.judge_tests():
+        return (
+            "the judge cannot be tested, because the old model's first answers are unusable or "
+            "too alike. Look at them in answers.jsonl"
+        )
+    waiting = [look for look, _ in check.judge_tests() if not check.grade(look)]
     if waiting:
-        progress(f"Testing the judge on {len(waiting)} answers that are known to be right or wrong")
+        progress(f"Testing the judge {len(waiting)} times where the right reply is known")
         asker.grades(waiting)
     if asker.stopped:
         return asker.stopped
@@ -83,7 +100,7 @@ class _Call:
 
     role: str
     key: str
-    make: Callable[[], Answer | Grade]
+    make: Callable[[], Answer | Grade | Choice]
 
 
 class _Asker:
@@ -113,19 +130,18 @@ class _Asker:
             ]
         )
 
-    def grades(self, work: list[tuple[Question, str]]) -> None:
-        """Get the judge's word on (question, answer) pairs."""
-        self._make([self._grade(question, text) for question, text in work])
+    def grades(self, looks: list[Look]) -> None:
+        """Get the judge's word."""
+        self._make([self._grade(look) for look in looks])
 
     def _answer(self, side: str, question: Question) -> _Call:
         plan = self.check.plan
         key = plan.key(side, question.prompt)
         return _Call(side, key, lambda: client.ask(plan, side, question.prompt))
 
-    def _grade(self, question: Question, text: str) -> _Call:
+    def _grade(self, look: Look) -> _Call:
         plan = self.check.plan
-        key = plan.grade_key(question, text)
-        return _Call("judge", key, lambda: client.grade(plan, question, text))
+        return _Call("judge", plan.look_key(look), lambda: client.grade(plan, look))
 
     def _make(self, calls: list[_Call]) -> None:
         """Make the calls. Each result is saved as soon as it arrives."""
@@ -209,8 +225,8 @@ class _Asker:
         if role != "judge":
             answered = (q for q in check.questions if check.answer(role, q))
             return next((self._answer(role, q) for q in answered), None)
-        tests = ((q, text) for q, text, _ in check.judge_tests() if check.grade(q, text))
-        return next((self._grade(q, text) for q, text in tests), None)
+        tests = (look for look, _ in check.judge_tests() if check.grade(look))
+        return next((self._grade(look) for look in tests), None)
 
     def _check_on_host(self, role: str) -> None:
         """Is the host down, or are these questions the trouble? Ask one it has answered before.

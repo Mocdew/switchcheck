@@ -8,10 +8,10 @@ from statistics import fmean
 
 from switchcheck._core import Reading, Rule, forecast, odds, read
 from switchcheck.client import estimate_tokens
-from switchcheck.judge import INSTRUCTIONS
-from switchcheck.plan import Model, Question
+from switchcheck.judge import COMPARE, INSTRUCTIONS
+from switchcheck.plan import Look, Model
 from switchcheck.results import Topic
-from switchcheck.store import SIDES, STRIKES, Check, Trust
+from switchcheck.store import JUDGE_TESTS, SIDES, STRIKES, Check, Taste, Trust
 
 HEADLINES = {
     "switch": "SWITCH",
@@ -23,7 +23,10 @@ MAX_DROPPED = 0.02
 MIN_KEPT = 0.5  # Scoring that hides more than half of a difference decides nothing
 # For the table in a plan: equally good models that disagree on 1 question in 8, as v1's did
 EQUALLY_GOOD = [(-1.0, 1 / 16), (0.0, 7 / 8), (1.0, 1 / 16)]
+# Side by side, a judge prefers one answer far more often. Half of the time is a guess.
+EQUALLY_LIKED = [(-1.0, 1 / 4), (0.0, 1 / 2), (1.0, 1 / 4)]
 SIZES = [100, 200, 300, 500, 1_000]
+WIDE = 46  # Room for the longest bar in words
 TYPICAL_ANSWER = 500  # Tokens, for a cost before the first call
 
 
@@ -44,7 +47,11 @@ class Decision:
 
 
 def decide(
-    rule: Rule, topics: Sequence[Topic], dropped: int = 0, trust: Trust | None = None
+    rule: Rule,
+    topics: Sequence[Topic],
+    dropped: int = 0,
+    trust: Trust | Taste | None = None,
+    side_by_side: bool = False,
 ) -> Decision:
     if trust and trust.kept < MIN_KEPT:
         reading = read(rule, [topic.vote for topic in topics])
@@ -54,15 +61,23 @@ def decide(
     if not reading.settled_at:
         return Decision(reading.verdict, reading, None, False)
     # Questions that both models fail look like agreement, and agreement reads as "switch".
-    before = fmean(fmean(topic.old) for topic in topics[: reading.settled_at])
-    if reading.verdict == "switch" and before < 0.5:
+    counted = topics[: reading.settled_at]
+    if side_by_side:  # Where only questions without a usable answer from either score 0 and 0
+        fine = fmean(score != (0, 0) for score in _pairs(counted))
+    else:
+        fine = fmean(fmean(topic.old) for topic in counted)
+    if reading.verdict == "switch" and fine < 0.5:
         return Decision("not_enough_data", reading, "old_fails", True)
     if dropped > MAX_DROPPED * (dropped + sum(len(topic.old) for topic in topics)):
         return Decision("not_enough_data", reading, "dropped", False)
     return Decision(reading.verdict, reading, None, True)
 
 
-def _fair(rule: Rule, trust: Trust | None) -> Rule:
+def _pairs(topics: Sequence[Topic]) -> list[tuple[float, float]]:
+    return [pair for topic in topics for pair in zip(topic.old, topic.new, strict=True)]
+
+
+def _fair(rule: Rule, trust: Trust | Taste | None) -> Rule:
     """Mistakes in the scoring make every difference look smaller, so the bar shrinks as much."""
     kept = max(trust.kept, MIN_KEPT) if trust else 1.0
     return rule if kept == 1 else Rule(rule.bar * kept, rule.error_rate)
@@ -75,19 +90,20 @@ def report(
     new: str,
     *,
     dropped: int = 0,
-    trust: Trust | None = None,
+    trust: Trust | Taste | None = None,
+    side_by_side: bool = False,
     extra: Sequence[tuple[str, str]] = (),
 ) -> Report:
     """Read the topics' votes and explain the result. `old` and `new` are the models' names."""
-    decision = decide(rule, topics, dropped, trust)
+    decision = decide(rule, topics, dropped, trust, side_by_side)
     fair = _fair(rule, trust)
     counts_as = ""
     if fair.bar != rule.bar and decision.held_back != "scoring":
         points = abs(100 * fair.bar)
         counts_as = f". Counts as {points:.1f}, to make up for the scoring's mistakes"
-    lines = [("Your bar", f"{_bar(rule.bar)}{counts_as}")]
+    lines = [("Your bar", f"{_bar(rule.bar, side_by_side)}{counts_as}")]
     if topics:
-        lines += _so_far(topics, decision, old)
+        lines += _so_far(topics, decision, old, new, side_by_side)
     else:
         lines.append(("So far", "no finished questions"))
     lines += extra
@@ -97,30 +113,44 @@ def report(
     return Report(decision.verdict, f"{headline}\n\n{_table(lines)}")
 
 
-def _so_far(topics: Sequence[Topic], decision: Decision, old: str) -> list[tuple[str, str]]:
+def _so_far(
+    topics: Sequence[Topic], decision: Decision, old: str, new: str, side_by_side: bool
+) -> list[tuple[str, str]]:
     reading = decision.reading
     counted = topics[: reading.settled_at]
     before = fmean(fmean(topic.old) for topic in counted)
     after = fmean(fmean(topic.new) for topic in counted)
-    pairs = [pair for topic in counted for pair in zip(topic.old, topic.new, strict=True)]
+    pairs = _pairs(counted)
     both_failed = sum(pair == (0, 0) for pair in pairs)
     unit = "passed" if all(score in (0, 1) for pair in pairs for score in pair) else "average score"
 
-    scores = (
-        f"{before:.1%} → {after:.1%} {unit} ({_points(reading.change)} points), "
-        f"{_count(len(pairs), 'question')} on {_count(len(counted), 'topic')}"
-    )
+    size = f"{_count(len(pairs), 'question')} on {_count(len(counted), 'topic')}"
+    if side_by_side:
+        liked = {name: pairs.count(pair) for name, pair in ((old, (1, 0)), (new, (0, 1)))}
+        won = ", ".join(f"{name} preferred {times:,} times" for name, times in liked.items())
+        neither = len(pairs) - sum(liked.values())
+        scores = f"{won}, neither {neither:,} ({_points(reading.change)} points), {size}"
+    else:
+        scores = f"{before:.1%} → {after:.1%} {unit} ({_points(reading.change)} points), {size}"
     lines = [
         ("Counted" if reading.settled_at else "So far", scores),
-        ("Both failed", f"{both_failed:,} of {_count(len(pairs), 'question')}"),
+        (
+            "Both unusable" if side_by_side else "Both failed",
+            f"{both_failed:,} of {_count(len(pairs), 'question')}",
+        ),
         (
             "True change",
             f"between {_points(reading.at_least)} and {_points(reading.at_most)} points",
         ),
     ]
     if decision.held_back == "old_fails":
+        trouble = (
+            "neither model gave a usable answer to most questions"
+            if side_by_side
+            else f"{old} scores under 50%"
+        )
         reason = (
-            f"the votes say switch, but {old} scores under 50%. "
+            f"the votes say switch, but {trouble}. "
             "Check the questions and the scoring: more of the same will not help"
         )
         lines.append(("Held back", reason))
@@ -130,7 +160,8 @@ def _so_far(topics: Sequence[Topic], decision: Decision, old: str) -> list[tuple
     if decision.held_back == "scoring":
         reason = (
             "the review found that the scoring hides more than half of any difference. "
-            "Start a new check with a better judge or clearer references"
+            "Start a new check with "
+            + ("another judge" if side_by_side else "a better judge or clearer references")
         )
         lines.append(("Held back", reason))
     return lines
@@ -160,6 +191,7 @@ def report_check(check: Check, stopped: str | None = None) -> Report:
         *_short_names(plan.old, plan.new),
         dropped=len(dropped),
         trust=check.trust,
+        side_by_side=plan.side_by_side,
         extra=extra,
     )
     left = len(check.unfinished())
@@ -177,14 +209,19 @@ def describe(check: Check) -> str:
     plan = check.plan
     topics = len({question.topic for question in check.questions})
     lines = [
-        ("Your bar", _bar(plan.bar)),
+        ("Your bar", _bar(plan.bar, plan.side_by_side)),
         ("Questions", f"{len(check.questions):,} on {_count(topics, 'topic')}"),
     ]
     hosts = sorted({model.address for model in plan.models.values()})
     lines.append(("They go to", " and ".join(hosts) + ", and nowhere else"))
     tests = check.judge_tests()
-    if plan.judge:
-        right = sum(passes for _, _, passes in tests)
+    if plan.side_by_side:
+        pairs = min(JUDGE_TESTS, plan.questions[0]["count"])
+        test = f"First it is tested on {pairs} pairs where one answer belongs to another question"
+        how = "It compares the two answers twice, in both orders"
+        lines.append(("Judge", f"{plan.judge.name}. {how}. {test}"))
+    elif plan.judge:
+        right = sum(passes for _, passes in tests)
         judged = sum(question.expect is None for question in check.questions)
         test = f"First it is tested on {right} right and {len(tests) - right} wrong answers"
         lines.append(("Judge", f"{plan.judge.name}, for {_count(judged, 'question')}. {test}"))
@@ -196,9 +233,12 @@ def describe(check: Check) -> str:
     lines.append(("Settings", settings))
     waiting = check.unfinished()
     calls = {side: [q for q in waiting if not check.answer(side, q)] for side in SIDES}
-    # What the judge reads: the tests, and at most both answers to each question
-    material = [(q, text) for q, text, _ in tests if not check.grade(q, text)]
-    material += [(q, "") for q in waiting if q.expect is None for _ in SIDES]
+    # What the judge reads: the tests, and two looks at each question. Unknown answers are empty.
+    second = "" if plan.side_by_side else None
+    material = [look for look, _ in tests if not check.grade(look)]
+    if plan.side_by_side and not tests:
+        material += [Look(q, "", second) for q in check.test_pool() for _ in SIDES]
+    material += [Look(q, "", second) for q in waiting if q.expect is None for _ in SIDES]
     total = sum(map(len, calls.values())) + len(material)
     saved = f", {len(check.answers):,} answers reused" if check.answers else ""
     lines.append(("Calls", f"at most {total:,}{saved}. It stops sooner if the verdict settles"))
@@ -218,28 +258,38 @@ def describe(check: Check) -> str:
     else:
         lines.append(("Cost", "unknown. Give the prices with --old-price and --new-price"))
     old, new = _short_names(plan.old, plan.new)
-    return f"PLAN LOCKED   {old} → {new}\n\n{_table(lines)}\n\n{odds_table(plan.bar)}"
+    return f"PLAN LOCKED   {old} → {new}\n\n{_table(lines)}\n\n" + odds_table(
+        plan.bar, side_by_side=plan.side_by_side
+    )
 
 
-def _judging(
-    price: Sequence[float] | None, material: list[tuple[Question, str]], answer_tokens: int
-) -> float:
+def _judging(price: Sequence[float] | None, material: list[Look], answer_tokens: int) -> float:
     """Dollars for the judge to read this material, if answers have that many tokens."""
     if not price:
         return 0.0
-    read_tokens = sum(
-        estimate_tokens(INSTRUCTIONS + question.prompt + (question.reference or ""))
-        + (estimate_tokens(text) if text else answer_tokens)
-        for question, text in material
-    )
+    read_tokens = 0
+    for look in material:
+        answers = [look.first] if look.second is None else [look.first, look.second]
+        told = (INSTRUCTIONS if look.second is None else COMPARE) + look.question.prompt
+        read_tokens += estimate_tokens(told + (look.question.reference or ""))
+        read_tokens += sum(estimate_tokens(text) if text else answer_tokens for text in answers)
     return _dollars(price, read_tokens, len(material) * min(TYPICAL_ANSWER, answer_tokens))
 
 
-def judge_failed(check: Check, mistakes: list[tuple[Question, str, bool]]) -> str:
+def judge_failed(check: Check, mistakes: list[tuple[Look, bool | str]]) -> str:
     """Name the tests the judge got wrong, because the reference may be at fault."""
+    if check.plan.side_by_side:
+        lines = sorted({check.questions.index(look.question) + 1 for look, _ in mistakes})
+        pairs = len(check.judge_tests()) // 2
+        return (
+            "the judge did not prefer an answer that fits over one that belongs to another "
+            f"question, in {len(lines)} of {_count(pairs, 'pair')} (lines {_list(lines)} in "
+            "questions.jsonl), so its word cannot count. If the old model's answers there make "
+            "sense, start a new check with another judge"
+        )
     kinds = []
     for passes, what in ((True, "failed the reference answer"), (False, "passed a wrong answer")):
-        lines = sorted(check.questions.index(q) + 1 for q, _, p in mistakes if p is passes)
+        lines = sorted(check.questions.index(k.question) + 1 for k, p in mistakes if p is passes)
         if lines:
             kinds.append(f"{what} to {_count(len(lines), 'question')} (lines {_list(lines)})")
     return (
@@ -251,6 +301,13 @@ def judge_failed(check: Check, mistakes: list[tuple[Question, str, bool]]) -> st
 def _scoring(check: Check) -> tuple[str, str] | None:
     """Who scored the answers, and whether anyone has looked over the scorer's shoulder."""
     trust, judge = check.trust, check.plan.judge
+    if isinstance(trust, Taste):
+        rates = (
+            f"Where you preferred an answer, it agreed about {trust.follows:.0%} of the time and "
+            f"preferred the other one about {trust.reverses:.0%}"
+        )
+        agreed = f"{trust.agreed} of {_count(trust.marked, 'pair')}"
+        return ("Judge", f"agreed with your review on {agreed}. {rates}")
     if trust:
         rates = (
             f"It passes about {trust.passes_right:.0%} of right answers and fails about "
@@ -265,25 +322,42 @@ def _scoring(check: Check) -> tuple[str, str] | None:
     if mistakes is None:
         return ("Judge", f"{judge.name} has not finished its test yet")
     advice = "Its mistakes hide differences: run `switchcheck review`"
-    return ("Judge", f"{judge.name} passed its test, but nobody has reviewed it. {advice}")
+    swayed = ""
+    if check.plan.side_by_side:
+        looks = [check.winners(q) for q in check.questions if check.finished(q)]
+        pairs = [winners for winners in looks if winners and len(winners) == 2]
+        turned = sum(first != second for first, second in pairs)
+        swayed = (
+            f"It changed its mind on {turned} of {_count(len(pairs), 'pair')} when they swapped"
+        )
+        swayed += " places. "
+    state = f"{judge.name} passed its test, but nobody has reviewed it"
+    return ("Judge", f"{state}. {swayed}{advice}")
 
 
 def _list(numbers: list[int]) -> str:
     return ", ".join(map(str, numbers))
 
 
-def odds_table(yours: float | None = None) -> str:
+def odds_table(yours: float | None = None, *, side_by_side: bool = False) -> str:
     """The chance of a verdict for some bars, to show what each one costs in questions."""
-    bars = sorted({-0.10, -0.05, -0.03, -0.02} | ({yours} if yours is not None else set()))
+    shown = {-0.20, -0.15, -0.10, -0.05} if side_by_side else {-0.10, -0.05, -0.03, -0.02}
+    votes = EQUALLY_LIKED if side_by_side else EQUALLY_GOOD
+    differ = (
+        "liked equally and one is preferred on half of the questions"
+        if side_by_side
+        else "equally good and disagree on 1 question in 8"
+    )
+    bars = sorted(shown | ({yours} if yours is not None else set()))
     rows = [
-        "Chance of a verdict if both are equally good and disagree on 1 question in 8",
-        f"{'Topics':<30}" + "".join(f"{size:>7,}" for size in SIZES),
+        f"Chance of a verdict if both are {differ}",
+        f"{'Topics':<{WIDE}}" + "".join(f"{size:>7,}" for size in SIZES),
     ]
     for bar in bars:
-        chances = odds(Rule(bar), EQUALLY_GOOD, SIZES)
+        chances = odds(Rule(bar), votes, SIZES)
         mark = "  <- your bar" if bar == yours else ""
         cells = "".join(f"{after.switch + after.dont_switch:>7.0%}" for after in chances)
-        rows.append(f"{_bar(bar):<30}{cells}{mark}")
+        rows.append(f"{_bar(bar, side_by_side):<{WIDE}}{cells}{mark}")
     return "\n".join(rows)
 
 
@@ -339,10 +413,13 @@ def _what_next(rule: Rule, votes: list[float], reading: Reading) -> list[tuple[s
     return [("More questions", " | ".join(chances)), ("", even)]
 
 
-def _bar(bar: float) -> str:
+def _bar(bar: float, side_by_side: bool = False) -> str:
     if bar == 0:
-        return "at least as good"
+        return "preferred at least as often" if side_by_side else "at least as good"
     points = f"{abs(100 * bar):g} {'point' if round(abs(100 * bar), 9) == 1 else 'points'}"
+    if side_by_side:
+        less = f"preferred up to {points} less often is fine"
+        return less if bar < 0 else f"preferred at least {points} more often"
     return f"up to {points} worse is fine" if bar < 0 else f"at least {points} better"
 
 

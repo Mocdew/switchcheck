@@ -4,7 +4,7 @@ Should you switch to another model? `switchcheck` answers **switch**, **don't sw
 
 A **vote** is the new model's score minus the old model's on one topic. With pass or fail scoring it is 1, 0 or -1.
 
-**Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have. Questions without a reference answer come next: see the [build order](DESIGN.md#build-order).
+**Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have. A browser page comes next: see the [build order](DESIGN.md#build-order).
 
 `run` has only been tested against a fake host so far, never a real one.
 
@@ -77,6 +77,27 @@ uv run switchcheck review checks/judged
 You mark every question where the scores differ and 20 where they match, without seeing the model or the score. Then the bar shrinks to make up for the mistakes you found, so a settled check may need more questions: run it again. If the scoring hides more than half of any difference, the check gives no verdict.
 
 In simulation, a judge that misses 4 in 10 wrong answers gave a wrong "switch" 43% of the time without a review, and 5% with one. **Until you review, the 5% limit does not hold for judged answers.**
+
+## Compare answers side by side
+
+If you have no facts and no reference answers, give only the `prompt`:
+
+```json
+{"prompt": "Write a friendly reminder about an unpaid invoice."}
+```
+
+The plan is the same as [with a judge](#use-a-judge), and the judge then says which of the two answers is better. It looks twice, with the answers swapped, and a preference counts only if both looks agree.
+
+```bash
+uv run switchcheck plan checks/letters --questions prompts.jsonl --old groq/openai/gpt-oss-120b --new groq/openai/gpt-oss-20b --judge groq/qwen/qwen3.8-27b --bar -0.10
+```
+
+- **The bar means something else.** `-0.10` accepts that the new model's answers are preferred up to 10 points less often than the old one's. That is why these questions need a check of their own.
+- **It takes many more questions.** If one answer is preferred on half of the questions, a 10-point bar settles 67% of checks within 500 questions, and a 5-point bar only 19%. `plan` shows the table.
+- **The judge is tested first**, on pairs where one answer belongs to another question. It must prefer the one that fits, in both orders, in at least 18 of 20 pairs. The answers come from the old model, so the first 20 questions are asked before the test.
+- **Review it too.** You pick the better answer in 20 pairs where the judge had a preference and 20 where it had none.
+
+Use facts or references where you can. They say whether an answer is right. A preference only says which one the judge likes, and two bad answers can be liked equally.
 
 ## Read results you already have
 

@@ -61,14 +61,19 @@ def _plan(args: argparse.Namespace) -> int:
         if given := [name for name, value in fixed.items() if value is not None]:
             raise Problem(f"--add keeps the locked plan, so leave out {', '.join(given)}")
         check = Check(args.folder)
-        check = check.add(planning.load_questions(args.add, judged=check.plan.judge is not None))
+        judged, side_by_side = check.plan.judge is not None, check.plan.side_by_side
+        check = check.add(
+            planning.load_questions(args.add, judged=judged, side_by_side=side_by_side)
+        )
         print(describe(check))
         return 0
 
     if missing := [name for name, value in new_check.items() if value is None]:
         raise Problem(f"a new plan needs {', '.join(missing)}")
+    rows = planning.load_questions(args.questions, judged=args.judge is not None)
+    side_by_side = planning.bare(rows[0])
     if args.bar is None:
-        print(odds_table())
+        print(odds_table(side_by_side=side_by_side))
         raise Problem("choose a bar with --bar. Only you know what a lost point is worth")
     _rule(args.bar)
     hosts = dict(HOSTS)
@@ -99,8 +104,8 @@ def _plan(args: argparse.Namespace) -> int:
         prices=prices,
         judge=Model.named(args.judge, hosts) if args.judge else None,
         judge_temperature=args.judge_temperature if args.judge else None,
+        side_by_side=side_by_side,
     )
-    rows = planning.load_questions(args.questions, judged=plan.judge is not None)
     if plan.judge:
         _check_judge(plan, rows)
     print(describe(Check.create(args.folder, plan, rows, args.reuse)))
@@ -112,10 +117,12 @@ def _check_judge(plan: Plan, rows: list[dict]) -> None:
     for model in (plan.old, plan.new):
         if _bare(model) == _bare(plan.judge):
             raise Problem(f"{model.name} would grade its own answers. Choose another judge")
+    if plan.side_by_side:
+        return
     questions = [planning.as_question(row) for row in planning.shuffled(rows)]
     if all(question.expect is not None for question in questions):
         raise Problem("every question has an 'expect', so rules score them all. Leave out --judge")
-    if len({passes for _, _, passes in judge_tests(questions)}) < 2:
+    if len({passes for _, passes in judge_tests(questions)}) < 2:
         raise Problem(
             "the judge cannot be tested: the references are too alike to serve as wrong answers "
             "to each other"
@@ -132,13 +139,18 @@ def _review(args: argparse.Namespace) -> int:
     if check.judge_mistakes() != [] or not chosen(check):
         raise Problem(f"nothing to review in {args.folder} yet. Start with `switchcheck run`")
     print(
-        "You will see some answers without the model's name or the score. Say whether each one is\n"
-        "right. Every reply is saved, so you can quit and go on later."
+        "You will see some answers without the model's name or the score. Say "
+        + ("which one\nis better. " if check.plan.side_by_side else "whether each one is\nright. ")
+        + "Every reply is saved, so you can quit and go on later."
     )
     if not review(check, input, print):
         print("\nSaved. Run it again to go on: the result counts once you reach the end.")
         return 0
-    print("\nWhere the scores differ, or you disagreed (lines in questions.jsonl):\n")
+    print(
+        "\nWhere you disagreed with the judge (lines in questions.jsonl):\n"
+        if check.plan.side_by_side
+        else "\nWhere the scores differ, or you disagreed (lines in questions.jsonl):\n"
+    )
     print(findings(check) or "Nowhere.")
     print(f"\n{report_check(check).text}")
     return 0
@@ -214,7 +226,7 @@ def _parser() -> argparse.ArgumentParser:
         "--questions",
         type=Path,
         metavar="FILE",
-        help="one JSON object per line with 'prompt', 'expect' or 'reference', and perhaps 'group'",
+        help="one JSON object per line with 'prompt', and perhaps 'expect', 'reference' and 'group'",
     )
     plan.add_argument("--old", metavar="MODEL", help="the model you use, as host/model")
     plan.add_argument("--new", metavar="MODEL", help="the model you are considering")
@@ -231,7 +243,8 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument(
         "--judge",
         metavar="MODEL",
-        help="a third model that scores the questions with a 'reference' but no 'expect'",
+        help="a third model that scores the answers to questions without 'expect'. It checks them "
+        "against the 'reference', or compares the two answers if no question has one",
     )
     plan.add_argument(
         "--judge-price",
@@ -297,7 +310,7 @@ def _parser() -> argparse.ArgumentParser:
         "review",
         help="mark some answers yourself, to measure the scoring",
         description="Mark some answers yourself: all where the two scores differ and 20 where they "
-        "match. Then the bar shrinks to make up for the scoring's mistakes. Calls no models.",
+        "match, or side by side 20 of each. Then the bar shrinks to make up for the scoring's mistakes. Calls no models.",
     )
     look.set_defaults(command=_review)
     look.add_argument("folder", type=Path, help="folder made by `switchcheck plan`")

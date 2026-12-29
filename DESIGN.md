@@ -1,6 +1,6 @@
 # Design: model-switch checker
 
-**Status: steps 1 to 4 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, `plan`, `run`, the blind judge and `review`. Side-by-side judging and the browser page are still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
+**Status: steps 1 to 5 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, `plan`, `run`, the blind judge, `review` and side-by-side judging. The browser page is still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
 
 You give it your own questions, the model you use now and a model you are considering. It answers **switch**, **don't switch** or **not enough data yet**, and says how likely more questions are to settle it.
 
@@ -35,7 +35,7 @@ Four commands:
 | Command | Purpose |
 | :--- | :--- |
 | `plan` | Check the inputs, show the odds and the cost, lock the rules. **Built** |
-| `run` | Ask, score and stop when settled. Safe to kill and rerun. **Built**, except side by side |
+| `run` | Ask, score and stop when settled. Safe to kill and rerun. **Built** |
 | `verdict` | Read saved results, with no model calls. **Built**, for a check's folder or a CSV file of old and new scores |
 | `review` | Let a person mark some answers, to measure the scoring. **Built** |
 
@@ -213,9 +213,34 @@ Only `prompt` is required. For RAG, put the retrieved text in the prompt so both
 
 1. **`expect`:** the listed facts must appear. Free, no judge. Built.
 2. **`reference`:** a judge passes or fails each answer without knowing which model wrote it. Built. Each answer gets its own call, so two answers with the same words always get the same score. If a question also has `expect`, that decides and the reference only helps to test the judge.
-3. **Neither:** a judge compares the two answers side by side, twice, with the order swapped. The vote counts only if both rounds agree. Otherwise it is 0.
+3. **Neither:** a judge compares the two answers side by side, twice, with the order swapped. The vote counts only if both rounds agree. Otherwise it is 0. Built.
 
 The first two can be mixed. Side by side needs its own check, because there the bar means "how often the new answer is preferred", not "how often it passes".
+
+### Side by side
+
+- **What gets a vote without the judge:** an unusable answer loses to a usable one. Two answers with the same words, or two unusable ones, are a tie. If most questions have no usable answer from either model, there is no "switch".
+- **Testing the judge:** there are no references, so each of the first 20 answers of the old model is set beside its answer to another question. The judge must prefer the one that fits, in both orders. This catches a judge that always picks the first answer: its two rounds cancel out, so every vote would be 0, and that reads as "switch". Two pairs in 20 are forgiven, because an old answer may really be no better than one beside the point.
+- **How far the bar shrinks:** if the judge shares a person's preference with chance `a` and has the opposite one with chance `b`, a true difference shrinks to `a - b` of its size. `review` measures both on 20 pairs with a preference and 20 without, weighted to stand for all of them. With a new model exactly at a 10-point bar:
+
+| The judge shares a preference | and reverses it | Wrong "switch" without a review | With one |
+| ---: | ---: | ---: | ---: |
+| 95% | 1% | 4.8% | 4.0% |
+| 80% | 2% | 13.6% | 4.5% |
+| 65% | 5% | 49.2% | 4.6% |
+
+*Within 2,000 questions, of which one answer is really preferred on half.*
+
+- **It takes more questions,** because votes other than 0 are far more common than with pass or fail. Chance of a verdict if both models are liked equally:
+
+| Bar | 100 questions | 200 | 300 | 500 | 1,000 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Preferred up to 15 points less often | 38% | 66% | 84% | 97% | 100% |
+| Preferred up to 10 points less often | 19% | 32% | 45% | 67% | 94% |
+| Preferred up to 5 points less often | 8% | 11% | 14% | 19% | 33% |
+
+- **Early forecasts are too hopeful here.** The cautious guess behind them is mostly ties, as with pass or fail. After 20 votes the forecast gave a 60% chance of settling within 250 more questions, and 42% did. After 100 votes it said 55%, and 51% did.
+- **What it cannot see:** two bad answers can be liked equally, and judges tend to like long answers and those of related models. The prompt tells it that length does not count, but only a review shows whether it listens.
 
 ## What would fool it
 
@@ -286,6 +311,10 @@ Built in step 4:
 - **Judge:** it is blind, a careless one is turned away before anything else is paid, unreadable replies are never guessed at, and killed runs never pay it twice.
 - **Review:** it finds the mistakes of a lenient judge, leaves the bar alone for a perfect one, can stop and go on, and gives nothing away on the screen.
 
+Built in step 5:
+
+- **Side by side:** a vote needs the same winner in both orders, a judge that looks only at the place is turned away, unreadable replies are never ties, killed runs reach the same verdict, and a review measures a judge that misses some differences.
+
 Still to come, with the first real calls:
 
 - **Same model twice:** a live check of a model against itself, with a bar below zero, should not end in "don't switch".
@@ -312,7 +341,7 @@ Nothing in `rag-aware-routing` changes, so its container, its Vercel function an
 2. **`verdict` on results you already have**, from a file with old and new scores. Useful by itself, with no model calls. **Built**, for CSV files.
 3. **`plan` and `run`** with rule-scored questions. **Built**, but not yet tried on a real host.
 4. **The blind judge**, its checks and `review`. **Built**, but not yet tried on a real host.
-5. **Side-by-side judging** for questions without a reference answer.
+5. **Side-by-side judging** for questions without a reference answer. **Built**, but not yet tried on a real host.
 6. **The browser page.**
 
 ## What already exists
@@ -330,10 +359,6 @@ Neither mentions price in its verdict. What this design adds is a bar you choose
 - Splitting live traffic between models.
 - Verdicts per question type. The report shows them as information only.
 - A server, accounts or dashboards.
-
-## Open question
-
-**Do your real questions have reference answers?** If most do not, build step 5 before step 4.
 
 ---
 
