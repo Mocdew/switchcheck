@@ -1,10 +1,57 @@
 # switchcheck
 
-Should you switch to another model? `switchcheck` answers **switch**, **don't switch** or **not enough data yet**, from votes on your own questions. It also says how likely more questions are to settle it.
+Should you switch to another model? `switchcheck` answers **switch**, **don't switch** or **not enough data yet**, from your own questions. It also says how likely more questions are to settle it.
 
 A **vote** is the new model's score minus the old model's on one topic. With pass or fail scoring it is 1, 0 or -1.
 
-**Status:** it reads results you already have, from a file or from Python. Calling the models and scoring their answers come next: see the [build order](DESIGN.md#build-order).
+**Status:** it asks both models your questions, scores the answers by rules and stops when the verdict is settled. It also reads results you already have. A judge for answers that rules cannot score comes next: see the [build order](DESIGN.md#build-order).
+
+`run` has only been tested against a fake host so far, never a real one.
+
+## Compare two models
+
+**1. Write your questions**, one JSON object per line:
+
+```json
+{"prompt": "How long do I have to return an item?", "expect": ["30 days"], "group": "returns-policy"}
+{"prompt": "Do you ship to Norway?", "expect": [["yes", "we do"], "5 to 7 days"]}
+```
+
+- **`expect`** lists the facts a right answer contains. All of them must appear, as whole words. An inner list holds different ways to say one fact.
+- **`group`** is optional. Questions about the same document share one vote.
+
+Rules only look for the words, so "it is not 30 days" would pass. Choose facts that a wrong answer would not contain.
+
+**2. Lock a plan.** This asks nothing. It shows the odds, the most it can cost and which hosts your questions go to. Leave out `--bar` to see only the odds:
+
+```bash
+uv run switchcheck plan checks/small --questions questions.jsonl --old groq/openai/gpt-oss-120b --new groq/openai/gpt-oss-20b --bar -0.05
+```
+
+Add `--old-price IN OUT` and `--new-price IN OUT`, in dollars per million tokens, to see costs.
+
+**3. Run it.** This calls the models and can cost money. It needs the host's key in your environment, here `GROQ_API_KEY`. Try a few questions first:
+
+```bash
+uv run switchcheck run checks/small --limit 10
+```
+
+```bash
+uv run switchcheck run checks/small
+```
+
+Stop it whenever you like. Every answer is saved as it arrives, and a saved answer is never paid for again.
+
+| To do this | Use |
+| :--- | :--- |
+| Read the saved answers again, with no model calls | `switchcheck verdict checks/small` |
+| Add questions, on new topics only | `switchcheck plan checks/small --add more.jsonl` |
+| Try a third model, or another bar, without asking again | `switchcheck plan` with a new folder and `--reuse checks/small` |
+| Use a host that is not built in | `--host NAME=URL`, with its key in `NAME_API_KEY` |
+
+Built-in hosts are `cerebras`, `groq`, `ollama`, `openai` and `openrouter`.
+
+`run` and `verdict` exit with 0 for switch, 10 for don't switch, 20 for not enough data yet, and 2 for a problem you can fix.
 
 ## Read results you already have
 
@@ -38,9 +85,7 @@ More questions  250 on new topics: 13% chance of a verdict | 500: 30% | 1,000: 4
                 about 1,200 for an even chance
 ```
 
-It exits with 0 for switch, 10 for don't switch, 20 for not enough data yet, and 2 for input it cannot use.
-
-**To keep the guarantee**, choose the bar before you look at the results. When you add questions, put them at the end of the file and on new topics, then run it again. The command cannot check either of these for you.
+**To keep the guarantee**, choose the bar before you look at the results. When you add questions, put them at the end of the file and on new topics, then run it again. With a CSV file, the command cannot check either of these for you.
 
 If the old model scores under 50%, it never says switch: questions that both models fail look like agreement.
 
@@ -81,7 +126,7 @@ The Rust tests include 24 simulations of 20,000 checks each, which show that wro
 cargo test
 ```
 
-The Python tests compare the Rust code with a second version written in NumPy, replay published results and test the command:
+The Python tests compare the Rust code with a second version written in NumPy, replay published results, and test the commands against a fake host, killing `run` at random moments:
 
 ```bash
 uv run pytest
@@ -95,7 +140,7 @@ uv run pytest
 | :--- | :--- |
 | `crates/core` | The maths, in Rust. No input or output |
 | `crates/python` | The bindings that let Python call it |
-| `python/switchcheck` | The Python package and the command |
-| `tests` | The NumPy version, the replay and the command's tests |
+| `python/switchcheck` | The Python package and the commands |
+| `tests` | The NumPy version, the replay, the fake host and the commands' tests |
 | `experiments` | The scripts behind the design's simulated numbers |
 | `DESIGN.md` | How it works, why, and what comes next |

@@ -1,6 +1,6 @@
 # Design: model-switch checker
 
-**Status: steps 1 and 2 of the [build order](#build-order) are built: the verdict maths in Rust, and the `verdict` command for results you already have. The rest is still design.** Written 29 December 2026. `switchcheck` is a working name.
+**Status: steps 1 to 3 of the [build order](#build-order) are built: the verdict maths in Rust, `verdict`, and `plan` and `run` with rule-scored questions. The judge, `review` and the browser page are still design.** `run` has not met a real host yet. Written 29 December 2026. `switchcheck` is a working name.
 
 You give it your own questions, the model you use now and a model you are considering. It answers **switch**, **don't switch** or **not enough data yet**, and says how likely more questions are to settle it.
 
@@ -28,15 +28,15 @@ More questions  250 on new topics: 13% chance of a verdict | 500: 30% | 1,000: 4
 
 These numbers are real. They are the published v1 answers, run through the engine in this folder, and [a test](tests/test_replay.py) replays them. None of v1's three switches to a cheaper model is settled at a 5-point bar. At a 10-point bar, about 105 more questions would give this one an even chance.
 
-`verdict` prints all of this today except the cost, which needs the token counts that `run` will save. It shows the names of the score columns, here `top` and `cheap`.
+The cost needs token counts, so it only appears for answers that `run` saved. For a CSV file, the names are the score columns, here `top` and `cheap`.
 
 Four commands:
 
 | Command | Purpose |
 | :--- | :--- |
-| `plan` | Check the inputs, show the odds and the cost, lock the rules |
-| `run` | Ask, score and stop when settled. Safe to kill and rerun |
-| `verdict` | Read saved results, with no model calls. **Built** for a CSV file of old and new scores |
+| `plan` | Check the inputs, show the odds and the cost, lock the rules. **Built** |
+| `run` | Ask, score and stop when settled. Safe to kill and rerun. **Built** for rule-scored questions |
+| `verdict` | Read saved results, with no model calls. **Built**, for a check's folder or a CSV file of old and new scores |
 | `review` | Show the questions where the two models' results differ |
 
 `run` and `verdict` exit with 0 for switch, 10 for don't switch and 20 for not enough data yet. Errors keep 1 and 2, so a crash in CI can never pass for a verdict.
@@ -122,13 +122,13 @@ flowchart TB
 
 | Part | Language | Job | Start from |
 | :--- | :--- | :--- | :--- |
-| `plan` | Python | Check inputs, show the odds, lock the rules | New |
-| `ask` | Python | Call both models within their limits, resume after a stop | `TokenPacer` and the answer cache in [runner.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/runner.py) |
-| `score` | Python | Rules first, then a blind judge | [checks.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/checks.py) and [judge.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/judge.py) |
-| `store` | Python | Append-only files with one writer | [jsonl.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/jsonl.py) |
+| `plan` | Python | Check inputs, show the odds, lock the rules | Built |
+| `client`, `run` | Python | Call both models within their limits, resume after a stop | Built |
+| `score` | Python | Rules first, then a blind judge | Rules built, from [checks.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/checks.py). For the judge: [judge.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/labeling/judge.py) |
+| `store` | Python | Append-only files with one writer | Built, from [jsonl.py](https://github.com/Mocdew/rag-aware-routing/blob/main/src/rag_router/jsonl.py) |
 | `core` | Rust | Verdict, range, forecast and odds | Built, in `crates/core` |
 | `results` | Python | Read a CSV file of scores you already have | Built |
-| `report`, `cli` | Python | Show the result | Built for `verdict` |
+| `report`, `cli` | Python | Show the result | Built |
 
 **Copy those pieces, do not import them.** `rag_router` is built around three fixed tiers, and the unfinished v2 run depends on it staying as it is.
 
@@ -138,7 +138,7 @@ flowchart TB
 
 The reason is **one engine wherever a verdict is needed**: the Python package, a page on the existing static site and a small program for CI. On the site it would run as WebAssembly, so nobody's results leave their browser. If you will only ever use the Python package, plain Python is enough.
 
-Calling models stays in Python. Provider limits set the pace there, not the language, and LiteLLM already covers the providers.
+Calling models stays in Python. Provider limits set the pace there, not the language. It uses only the standard library: Groq, OpenAI, Cerebras, OpenRouter and Ollama all speak the same chat format, so LiteLLM and its many dependencies are not needed. It has no pacer to set up either. It waits as long as the host asks when a limit is hit.
 
 ### The Rust core
 
@@ -177,12 +177,13 @@ pub fn odds(rule: &Rule, mix: &[(f64, f64)], sizes: &[usize], seed: u64) -> Resu
 
 ```python
 while True:
-    votes = store.votes()  # asking order, up to the first unfinished question
-    reading = read(plan.rule, votes)
-    if reading.verdict != "not_enough_data" or not (batch := plan.next_batch(store)):
-        break  # settled, or out of questions or budget
-    await ask_and_score(batch)
+    topics, dropped = check.counted()  # asking order, up to the first unfinished question
+    if decide(rule, topics, len(dropped)).final or not (batch := check.unfinished()[:10]):
+        break  # settled, or out of questions
+    asker.ask(batch)
 ```
+
+`run --limit` caps the questions in one run.
 
 The verdict is always worked out again from the saved files. There is no hidden state to lose or corrupt.
 
@@ -190,16 +191,15 @@ The verdict is always worked out again from the saved files. There is no hidden 
 
 ```text
 checks/gpt-oss-20b/
-  plan.json        the bar, models, judge, prices and limits, locked before the first call
+  plan.json        the bar, models, settings and prices, locked before the first call
   questions.jsonl  your questions, in asking order
   answers.jsonl    one line per model call: text, tokens, time, model ID returned
-  scores.jsonl     one line per answer: score, method, judge, reason
-  verdict.json     can be rebuilt from the files above
+  scores.jsonl     comes with the judge: score, judge, reason. Rules are free, so they run again each time
 ```
 
 - **Order:** groups are shuffled once, when the plan is locked. A group's vote counts when all its questions are finished. Questions added later go to the end and must be on new topics.
-- **Reuse:** answers are saved under model, prompt and settings, so testing a third model does not ask the old one again.
-- **Cost:** worked out from saved token counts and dated list prices when the report is made. A price change needs no new calls.
+- **Reuse:** answers are saved under model, prompt and settings. `plan --reuse` copies the ones that fit from another check, so testing a third model does not ask the old one again.
+- **Cost:** worked out from saved token counts and dated list prices when the report is made. A price change needs no new calls: prices are the one part of `plan.json` that is not locked.
 - **Privacy:** questions go to the two models' hosts and the judge's host, nowhere else. `plan` names them first. Keys come from the environment and are never saved here.
 
 ## Questions and scoring
@@ -210,7 +210,7 @@ checks/gpt-oss-20b/
 
 Only `prompt` is required. For RAG, put the retrieved text in the prompt so both models read the same text.
 
-1. **`expect`:** the listed facts must appear. Free, no judge.
+1. **`expect`:** the listed facts must appear. Free, no judge. Built: until step 4, `plan` refuses questions without it.
 2. **`reference`:** a judge passes or fails each answer without knowing which model wrote it.
 3. **Neither:** a judge compares the two answers side by side, twice, with the order swapped. The vote counts only if both rounds agree. Otherwise it is 0.
 
@@ -234,12 +234,13 @@ The judge matters most. In v1, all 14 questions where top and cheap differed dep
 | Event | Response |
 | :--- | :--- |
 | Rate limit or daily quota | Pause that model, keep everything saved, continue on the next `run` |
-| Timeout or server error after retries | Leave the question unfinished. After 3 runs, drop it for both models and list it. More than 2% dropped blocks a verdict |
+| Timeout or server error after retries | Leave the question unfinished and try it again in the next batch. After 3 rounds, drop it for both models and list it. More than 2% dropped blocks a verdict |
+| Several questions in a row get no answer | Ask one that the host has answered before. If that fails too, the host is down: stop, and drop nothing |
 | Refusal, empty answer or cut-off answer | Counts as a fail for that model, as it would for your users |
 | Unreadable judge reply | Retry, then leave unfinished. Never guess a score |
 | Killed while writing | Ignore the partial last line, as `jsonl.py` already does |
-| Provider changes the model behind a name | Compare the model ID and fingerprint returned with each answer. Stop and say so |
-| Plan edited after the first answer | Its hash no longer matches. Refuse, and ask for a new check |
+| Provider changes the model behind a name | Compare the model ID returned with each answer. Stop and say so. The fingerprint is only saved, because hosts that spread the load return several |
+| Plan or questions edited after locking | The hash no longer matches. Refuse, and ask for a new check |
 
 ## Tests
 
@@ -254,9 +255,14 @@ Built in step 2:
 
 - **Command:** each verdict, its exit code and its report, the under-half guard, and files it must refuse.
 
-Still to come, with `run`:
+Built in step 3, against a fake host on the same machine:
 
 - **Crash:** kill `run` at random points. The rerun must reach the same verdict and repeat no saved call.
+- **Trouble:** rate limits, quotas, bad keys, outages, questions that never get an answer and a model swapped behind its name.
+- **Rules:** answers that contain a fact, and answers that only seem to.
+
+Still to come, with the first real calls:
+
 - **Same model twice:** a live check of a model against itself, with a bar below zero, should not end in "don't switch".
 
 ## Where it lives
@@ -268,8 +274,8 @@ Cargo.toml            the Rust workspace
 crates/core/          the maths, no input or output, with its tests
 crates/python/        PyO3 bindings
 pyproject.toml        the Python package, built by maturin
-python/switchcheck/   the package: results.py, report.py, cli.py. Later: plan.py, ask.py, score.py, store.py
-tests/                the NumPy twin, the v1 replay and the command's tests
+python/switchcheck/   the package: plan.py, client.py, run.py, score.py, store.py, results.py, report.py, cli.py
+tests/                the NumPy twin, the v1 replay, the fake host and the commands' tests
 experiments/          the scripts behind the simulated numbers here
 ```
 
@@ -279,7 +285,7 @@ Nothing in `rag-aware-routing` changes, so its container, its Vercel function an
 
 1. **Rust core**, its NumPy twin and the simulation tests. **Built.** Wrong verdicts stay under 5% and the v1 replay matches.
 2. **`verdict` on results you already have**, from a file with old and new scores. Useful by itself, with no model calls. **Built**, for CSV files.
-3. **`plan` and `run`** with rule-scored questions.
+3. **`plan` and `run`** with rule-scored questions. **Built**, but not yet tried on a real host.
 4. **The blind judge**, its checks and `review`.
 5. **Side-by-side judging** for questions without a reference answer.
 6. **The browser page.**

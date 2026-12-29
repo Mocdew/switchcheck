@@ -161,11 +161,12 @@ def describe(check: Check) -> str:
     lines.append(("Calls", f"at most {total:,}{saved}. It stops sooner if the verdict settles"))
     if plan.prices:
         asked = {side: sum(estimate_tokens(q.prompt) for q in calls[side]) for side in SIDES}
+        usual = min(TYPICAL_ANSWER, plan.max_tokens)
         typical, most = (
             sum(_dollars(plan.prices[s], asked[s], len(calls[s]) * tokens) for s in SIDES)
-            for tokens in (min(TYPICAL_ANSWER, plan.max_tokens), plan.max_tokens)
+            for tokens in (usual, plan.max_tokens)
         )
-        cost = f"about {_money(typical)} if answers take {TYPICAL_ANSWER} tokens, {_money(most)}"
+        cost = f"about {_money(typical)} if answers take {usual} tokens, {_money(most)}"
         lines.append(("Cost", f"{cost} if every one is as long as allowed"))
     else:
         lines.append(("Cost", "unknown. Give the prices with --old-price and --new-price"))
