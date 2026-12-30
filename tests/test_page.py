@@ -163,8 +163,12 @@ def test_numbers_and_bars_are_written_alike(ask):
 def test_the_file_stands_alone_and_gives_nothing_away(page):
     text = page.read_text(encoding="utf-8")
     assert "{{" not in re.sub(r"<script.*?</script>", "", text, flags=re.DOTALL)
-    assert set(re.findall(r"https?://[^\"' ]+", text)) == {"http://www.w3.org/2000/svg"}
-    assert not re.search(r"\b(src|href)=", text)
+    code = "https://github.com/Mocdew/switchcheck"  # A link to follow, not something to load
+    assert set(re.findall(r"https?://[^\"' ]+", text)) == {"http://www.w3.org/2000/svg", code}
+    assert not re.search(r"\bsrc=|<link\b", text)
+    links = set(re.findall(r'\bhref="([^"]*)"', text))
+    pages = {f"#{page}" for page in re.findall(r'data-page="(\w+)"', text)}
+    assert links == pages | {code}  # Every page is in the menu, and no link leads nowhere
     assert "default-src 'none'" in text and "connect-src" not in text
     core = (ROOT / "target/wasm32-unknown-unknown/release/switchcheck_web.wasm").read_bytes()
     assert str(Path.home()).encode() not in core and str(Path.home()) not in text

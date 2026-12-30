@@ -22,7 +22,13 @@ body {
   margin: 0; background: var(--paper); color: var(--ink);
   font: 1rem/1.55 Geist, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
 }
-main { max-width: 672px; margin: 0 auto; padding: 72px 24px 96px; }
+nav, main { max-width: 672px; margin: 0 auto; padding: 0 24px; }
+main { padding-top: 48px; padding-bottom: 96px; }
+nav { display: flex; flex-wrap: wrap; gap: 0 22px; padding-top: 20px; }
+nav a { display: flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
+nav a:hover { color: var(--ink); }
+nav a[aria-current] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px var(--ink); }
+a { color: var(--open); }
 h1, h2, p, dl, dd, fieldset { margin: 0; }
 h1 { font-size: 2.25rem; font-weight: 600; line-height: 1.15; letter-spacing: -0.035em; text-wrap: balance; }
 h2 { font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
@@ -82,7 +88,19 @@ textarea.over { border-color: var(--open); outline: 2px solid var(--open); }
 #lines dt { color: var(--muted); }
 #lines dd { overflow-wrap: anywhere; }
 
-/* What most readers can skip */
+/* The other pages */
+.steps { margin: 0; padding-left: 1.3em; display: grid; gap: 10px; }
+.rates { display: grid; gap: 16px; margin: 0; }
+.rates div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; }
+.rates dt { min-width: 0; }
+.rates dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.rates i { grid-column: 1 / -1; height: 10px; border-radius: 3px; background: var(--edge); }
+.rates .ours i { background: var(--switch); }
+.scroll { overflow-x: auto; }
+#terms { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 18px; }
+#terms dt { font-weight: 500; }
+
+/* Questions that fold */
 .more { margin-top: 52px; border-bottom: 1px solid var(--line); }
 details { border-top: 1px solid var(--line); }
 #sheet { border: 0; }
@@ -101,20 +119,30 @@ tr:last-child > * { border-bottom: 0; }
 tr.yours > * { font-weight: 600; }
 
 @media (max-width: 560px) {
-  main { padding: 40px 20px 64px; }
+  nav, main { padding-left: 20px; padding-right: 20px; }
+  nav { padding-top: 10px; gap: 0 18px; }
+  main { padding-top: 32px; padding-bottom: 64px; }
   h1 { font-size: 1.875rem; }
   #headline { font-size: 1.625rem; }
   .marks { grid-template-columns: 1fr 1fr; }
   #chances { grid-template-columns: 1fr 1fr; }
-  #lines { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  #lines dd { margin-bottom: 12px; }
+  #lines, #terms { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #lines dd, #terms dd { margin-bottom: 12px; }
   #odds tbody th { white-space: normal; min-width: 128px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none; } }
 </style>
 </head>
 <body>
+<nav aria-label="Pages">
+  <a href="#check">Check</a>
+  <a href="#how">How it works</a>
+  <a href="#evidence">Evidence</a>
+  <a href="#figures">Exact figures</a>
+  <a href="#questions">Questions</a>
+</nav>
 <main>
+  <article data-page="check">
   <header>
     <h1>Should you switch to the new AI?</h1>
     <p class="muted">Ask both AIs the same questions and mark who gets each one right. Your marks never leave this browser.</p>
@@ -181,38 +209,193 @@ tr.yours > * { font-weight: 600; }
     </div>
   </section>
 
-  <div class="more">
-    <details>
-      <summary>Can I trust the answer?</summary>
-      <div class="inside muted small">
-        <p>A wrong “switch” and a wrong “don’t switch” each have a chance of at most 5 in 100, however often you look. That holds if you choose your limit first, mark correctly, keep every mark, and ask what people really ask, each question about something different.</p>
-        <p>The coloured line shows where the new AI’s real result could be, compared with your current one. The answer is clear once the whole line is on one side of your limit.</p>
-      </div>
-    </details>
-    <details id="exact">
-      <summary>The exact figures</summary>
-      <div class="inside">
-        <dl id="lines" class="small"></dl>
-        <div id="ahead">
-          <h2>Chance of a clear answer if you ask more</h2>
-          <dl id="chances"></dl>
-        </div>
+  </article>
+
+  <article data-page="how" hidden>
+    <header>
+      <h1>How it works</h1>
+      <p class="muted">It is a fair race between two AIs, with a referee who won’t call it too soon.</p>
+    </header>
+    <section>
+      <h2>What you do</h2>
+      <ol class="steps">
+        <li><strong>Set your limit.</strong> Say how many fewer right answers you would accept. With a limit of 5, if your AI gets 80 out of 100 right, the new one must get at least 75.</li>
+        <li><strong>Ask both AIs the same question.</strong> Use questions people really ask you.</li>
+        <li><strong>Mark who got it right.</strong> Repeat until the answer is clear.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>Why not just compare the scores?</h2>
+      <p>Because luck can fool you. Flip a fair coin five times and you may well get four heads. In the same way, an AI can look better or worse after a few questions by chance. This page works out how much of the gap could be luck, and says “Too early to tell” until luck is an unlikely reason.</p>
+    </section>
+    <section>
+      <h2>How to read the coloured line</h2>
+      <p>It shows where the new AI’s real result could be, compared with your current one, in every 100 questions. It gets shorter as you mark more.</p>
+      <ul class="steps">
+        <li>All of it to the right of your limit: <strong>Yes, switch.</strong></li>
+        <li>All of it to the left: <strong>No, don’t switch.</strong></li>
+        <li>On both sides: <strong>Too early to tell.</strong></li>
+      </ul>
+    </section>
+    <section>
+      <h2>For a fair test</h2>
+      <ul class="steps">
+        <li>Choose your limit before you see any results.</li>
+        <li>Make each question about something different.</li>
+        <li>Decide what counts as right before you read the answers.</li>
+        <li>Keep every mark, also the ones you don’t like.</li>
+      </ul>
+    </section>
+  </article>
+
+  <article data-page="evidence" hidden>
+    <header>
+      <h1>The evidence</h1>
+      <p class="muted">How often it gets things wrong, what it said about real AIs, and what has not been shown yet.</p>
+    </header>
+    <section>
+      <h2>It rarely says “switch” by mistake</h2>
+      <p>We made up AIs that sit exactly at the limit, where a mistake is most likely, and counted how often each method wrongly said “switch”.</p>
+      <dl class="rates">
+        <div><dt>An ordinary test, looked at after every 25 questions</dt><dd>20% to 40%</dd><i style="width: 40%"></i></div>
+        <div><dt>The same test, looked at after 100 questions and then every 50</dt><dd>15% to 16%</dd><i style="width: 16%"></i></div>
+        <div class="ours"><dt>This page, looked at after every question</dt><dd>4.3% at most</dd><i style="width: 4.3%"></i></div>
+      </dl>
+      <p class="muted small">Ordinary tests were followed for up to 2,000 questions and this one for up to 5,000. Ours is the worst of 12 kinds of results, with 20,000 simulated checks of each. The promise is 5% at most.</p>
+    </section>
+    <section>
+      <h2>What it says about real AIs</h2>
+      <p>Three real AIs answered the same 111 questions in an earlier project. With a limit of 5 fewer right in 100:</p>
+      <div class="scroll"><table>
+        <thead><tr><th scope="col">From, to</th><th scope="col">Right</th><th scope="col">Answer</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Top to middle</th><td>81% → 87%</td><td>Switch</td></tr>
+          <tr><th scope="row">Top to cheapest</th><td>81% → 77%</td><td>Too early</td></tr>
+          <tr><th scope="row">Middle to cheapest</th><td>87% → 77%</td><td>Too early</td></tr>
+        </tbody>
+      </table></div>
+      <p class="muted small">The first was settled after 107 questions. The others need about 1,200 more each for an even chance of an answer. An AI did part of the marking, so read these as examples and not as a ranking.</p>
+    </section>
+    <section>
+      <h2>Its forecasts are close</h2>
+      <p>In 1,080 simulated checks, it gave a 35% chance of a clear answer within 250 more questions, and 33% got one. For 1,000 more it said 60%, and 57% did. So it is slightly too hopeful.</p>
+    </section>
+    <section>
+      <h2>Bad marking can fool it</h2>
+      <p>If the marker lets wrong answers pass, both AIs look alike, and that looks like a reason to switch. With a marker that missed 4 in 10 wrong answers, a simulated check wrongly said “switch” 43% of the time. Checking a sample by hand and correcting for the mistakes brought that down to 5%.</p>
+      <p>This page can’t make that correction. The full tool can. Here, it is up to you to mark with care.</p>
+    </section>
+    <section>
+      <h2>What has not been shown</h2>
+      <ul class="steps">
+        <li>The error rates come from simulations, not from years of real use.</li>
+        <li>The full tool, which asks the AIs for you, has only been tried on a pretend AI service.</li>
+        <li>Nothing here can tell whether your questions are like the ones people will ask. Only you can.</li>
+      </ul>
+      <p>The code, the tests and the scripts behind these numbers are <a href="https://github.com/Mocdew/switchcheck" target="_blank" rel="noopener">on GitHub</a>.</p>
+    </section>
+  </article>
+
+  <article data-page="figures" hidden>
+    <header>
+      <h1>The exact figures</h1>
+      <p id="figures-of" class="muted"></p>
+    </header>
+    <div id="exact">
+      <section>
+        <h2>The result</h2>
+        <dl id="lines"></dl>
+      </section>
+      <section id="ahead">
+        <h2>Chance of a clear answer if you ask more</h2>
+        <dl id="chances"></dl>
+      </section>
+      <section>
         <h2>How the range narrowed</h2>
+        <p class="muted small">What you would have seen along the way, in points.</p>
         <div class="tall"><table>
           <thead><tr><th scope="col">Topics</th><th scope="col">Average</th><th scope="col">At least</th><th scope="col">At most</th></tr></thead>
           <tbody id="history"></tbody>
         </table></div>
-        <h2>How many questions it takes</h2>
-        <p class="muted small">The chance of a clear answer if both AIs are equally good, by number of topics.</p>
-        <label>Scored by <select id="kind">
-          <option value="scores">right or wrong</option>
-          <option value="side_by_side">which answer is preferred</option>
-        </select></label>
-        <div><table id="odds"><thead></thead><tbody></tbody></table></div>
-        <p class="muted small" id="assumed"></p>
-      </div>
-    </details>
-  </div>
+      </section>
+    </div>
+    <section>
+      <h2>How many questions it takes</h2>
+      <p class="muted small">The chance of a clear answer if both AIs are equally good, by number of topics.</p>
+      <label>Marked by <select id="kind">
+        <option value="scores">right or wrong</option>
+        <option value="side_by_side">which answer is preferred</option>
+      </select></label>
+      <div class="scroll"><table id="odds"><thead></thead><tbody></tbody></table></div>
+      <p class="muted small" id="assumed"></p>
+    </section>
+    <section>
+      <h2>What the words mean</h2>
+      <dl id="terms">
+        <dt>Point</dt><dd>One question in 100.</dd>
+        <dt>Bar</dt><dd>Your limit.</dd>
+        <dt>Topic</dt><dd>One question, or a group of questions about the same thing. Each topic counts once.</dd>
+        <dt>True change</dt><dd>The gap you would see if you could ask every question there is.</dd>
+        <dt>Settled</dt><dd>The answer is clear, and later marks can’t undo it.</dd>
+      </dl>
+    </section>
+  </article>
+
+  <article data-page="questions" hidden>
+    <header>
+      <h1>Questions</h1>
+    </header>
+    <div class="more">
+      <details open>
+        <summary>Can I trust the answer?</summary>
+        <div class="inside">
+          <p>A wrong “switch” and a wrong “don’t switch” each have a chance of at most 5 in 100, however often you look. That holds if you choose your limit first, mark correctly, keep every mark, and use questions like the ones people really ask. See <a href="#evidence">the evidence</a>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How many questions will I need?</summary>
+        <div class="inside">
+          <p>Often hundreds. If the AIs are equally good and you accept 5 fewer right in 100, about half of checks are clear within 300 questions, and 7 in 10 within 500. If you accept 10 fewer, 9 in 10 are clear within 200. The <a href="#figures">exact figures</a> show more.</p>
+        </div>
+      </details>
+      <details>
+        <summary>What limit should I choose?</summary>
+        <div class="inside">
+          <p>Ask what a wrong answer costs you. If the new AI is much cheaper and mistakes are easy to fix, 5 or 10 fewer right may be fine. If mistakes are serious, choose 0 or ask for more right answers. A stricter limit takes more questions.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Can I stop early or add more later?</summary>
+        <div class="inside">
+          <p>Yes. You can look after every question, stop when the answer is clear, or save your marks to a file and carry on another day. Add new questions at the end.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Why does it say “Something looks off”?</summary>
+        <div class="inside">
+          <p>Your current AI got fewer than half of the questions right. Two AIs that both fail can look equally good, so the page won’t tell you to switch. Check the questions and your marks.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Where do my marks go?</summary>
+        <div class="inside">
+          <p>Nowhere. They stay in this browser, and the page is built so that it can’t send them. They are gone when you close it, so save them to a file.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Can it ask the AIs for me?</summary>
+        <div class="inside">
+          <p>This page can’t. The full tool can: you type commands on your own computer, and it asks both AIs, marks the answers and stops when it is sure. It is free and <a href="https://github.com/Mocdew/switchcheck" target="_blank" rel="noopener">on GitHub</a>. The AIs themselves may cost money.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Can I compare more than two AIs?</summary>
+        <div class="inside">
+          <p>Only two at a time. You can check several new AIs one by one, but each extra check is another chance of a wrong answer.</p>
+        </div>
+      </details>
+    </div>
+  </article>
 </main>
 <script type="text/plain" id="sample">{{sample}}</script>
 <script type="text/plain" id="core">{{core}}</script>

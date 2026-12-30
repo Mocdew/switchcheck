@@ -143,7 +143,7 @@ Calling models stays in Python. Provider limits set the pace there, not the lang
 
 ### The browser page
 
-One HTML file with the engine, the code, a font and an example inside. It is for people who know no statistics: set a limit, mark who got each question right, read the answer. It opens with the v1 answers as an example. One line shows the range of the true change next to the limit. The report of `verdict`, how the range narrowed and the table of odds from `plan` are folded away below. It cannot call models or read a check's folder.
+One HTML file with the engine, the code, a font and an example inside. It is for people who know no statistics: set a limit, mark who got each question right, read the answer. It opens with the v1 answers as an example. One line shows the range of the true change next to the limit. A menu leads to how it works, the evidence, common questions and the exact figures: the report of `verdict`, how the range narrowed and the table of odds from `plan`. The numbers under Evidence are copied from this document by hand, so change both together. It cannot call models or read a check's folder.
 
 - **Bindings:** `crates/web` passes plain lists of numbers, so it needs no `wasm-bindgen` and no extra packages.
 - **Plain words:** the page says "limit" for the bar and "Too early to tell" for not enough data yet. Votes, topics and points appear only under "The exact figures".
@@ -334,7 +334,7 @@ Still to come, with the first real calls:
 
 Built in step 6:
 
-- **Page:** its engine, taken from the built file, must print the same report as the command, word for word, for random files, odd files and the v1 answers. It must hold no web address and no folder name from the machine that built it.
+- **Page:** its engine, taken from the built file, must print the same report as the command, word for word, for random files, odd files and the v1 answers. It must hold no web address but the link to this code, and no folder name from the machine that built it.
 
 ## Where it lives
 

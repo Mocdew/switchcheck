@@ -145,6 +145,8 @@ The page needs no statistics and no commands. It opens with an example:
 2. **Mark who got each question right** by tapping, or open a CSV file.
 3. **Read the answer:** "Yes, switch", "No, don't switch" or "Too early to tell".
 
+The menu at the top leads to how it works, the evidence, the exact figures and common questions.
+
 It cannot ask the AIs for you. Marks are lost when you close the page, so save them to a file first.
 
 It is live at [switchcheck-six.vercel.app](https://switchcheck-six.vercel.app). A push does not update it: build the page again and deploy it.

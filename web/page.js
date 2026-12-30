@@ -182,6 +182,7 @@ function showEmpty(headline = "Check your results") {
   find("result").classList.remove("busy");
   find("body").hidden = true;
   find("exact").hidden = true;
+  find("figures-of").textContent = "Your own figures show here once your limit and results can be read.";
   find("sample-note").hidden = true;
   showHeadline("empty", headline, "The answer shows here once that is fixed.");
 }
@@ -209,6 +210,9 @@ function showPart(part, job) {
     find("result").classList.remove("busy");
     find("body").hidden = false;
     find("exact").hidden = false;
+    find("figures-of").textContent = job.isSample
+      ? "These belong to the example. Mark your first question to see your own."
+      : "The statistics behind your answer.";
     find("ahead").hidden = find("even").hidden = part.settled;
     if (!part.settled) showChances(null);
     if (!job.isSample) barsSeen.add(job.bar);
@@ -420,5 +424,20 @@ find("file").addEventListener("change", () => {
 });
 new ResizeObserver(draw).observe(find("chart"));
 
+/** Shows the page that the address names, and the check itself for any other address. */
+function showPage() {
+  const pages = [...document.querySelectorAll("[data-page]")];
+  const asked = location.hash.slice(1);
+  const page = pages.some((each) => each.dataset.page === asked) ? asked : "check";
+  for (const each of pages) each.hidden = each.dataset.page !== page;
+  for (const link of document.querySelectorAll("nav a")) {
+    if (link.hash === `#${page}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", showPage);
+
+showPage();
 showOdds();
 readScores(); // Shows the example, or the text that some browsers keep when a page is reloaded
