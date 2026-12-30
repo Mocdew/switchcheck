@@ -361,7 +361,7 @@ Nothing in `rag-aware-routing` changes, so its container, its Vercel function an
 3. **`plan` and `run`** with rule-scored questions. **Built**, but not yet tried on a real host.
 4. **The blind judge**, its checks and `review`. **Built**, but not yet tried on a real host.
 5. **Side-by-side judging** for questions without a reference answer. **Built**, but not yet tried on a real host.
-6. **The browser page.** **Built**, as one file. It is not on any site yet.
+6. **The browser page.** **Built**, as one file. It is live at [switchcheck-six.vercel.app](https://switchcheck-six.vercel.app).
 
 ## What already exists
 

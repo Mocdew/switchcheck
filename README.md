@@ -6,6 +6,8 @@ A **vote** is the new model's score minus the old model's on one topic. With pas
 
 **Status:** it asks both models your questions, scores the answers by rules or with a third model as judge, and stops when the verdict is settled. It also reads results you already have, on the command line or on [a page in your browser](#use-it-in-a-browser).
 
+**Try the page:** [switchcheck-six.vercel.app](https://switchcheck-six.vercel.app)
+
 `run` has only been tested against a fake host so far, never a real one.
 
 ## Compare two models
@@ -144,6 +146,8 @@ The page needs no statistics and no commands. It opens with an example:
 3. **Read the answer:** "Yes, switch", "No, don't switch" or "Too early to tell".
 
 It cannot ask the AIs for you. Marks are lost when you close the page, so save them to a file first.
+
+It is live at [switchcheck-six.vercel.app](https://switchcheck-six.vercel.app). A push does not update it: build the page again and deploy it.
 
 Building it needs Rust's WebAssembly target once, a 23 MB download that takes 84 MB of disk:
 
