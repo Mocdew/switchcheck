@@ -137,7 +137,13 @@ If the old model scores under 50%, it never says switch: questions that both mod
 
 ## Use it in a browser
 
-The page does the same for a CSV file. It opens with an example, and draws where the true change can be next to your bar. It also shows how many questions a bar will take. It cannot call models.
+The page needs no statistics and no commands. It opens with an example:
+
+1. **Set your limit:** how many fewer right answers in 100 you would accept from the new AI.
+2. **Mark who got each question right** by tapping, or open a CSV file.
+3. **Read the answer:** "Yes, switch", "No, don't switch" or "Too early to tell".
+
+It cannot ask the AIs for you. Marks are lost when you close the page, so save them to a file first.
 
 Building it needs Rust's WebAssembly target once, a 23 MB download that takes 84 MB of disk:
 
@@ -152,8 +158,8 @@ uv run python web/build.py
 This writes `web/dist/switchcheck.html`, one file of about 350 kB with everything in it. Open it from your disk, or copy it to any site.
 
 - **Your scores stay in your browser.** The page's own security rule blocks every connection, so it could not send them even by mistake.
-- **It says exactly what the command says.** Both use the same Rust code, and the tests compare their reports word for word.
-- **It warns you** if you change the bar after seeing a result.
+- **It decides exactly as the command does.** Both use the same Rust code, and the tests compare their reports word for word. The page puts the answer in plainer words and keeps the report under "The exact figures".
+- **It warns you** if you change your limit after seeing a result.
 
 ## Use it from Python
 

@@ -143,9 +143,11 @@ Calling models stays in Python. Provider limits set the pace there, not the lang
 
 ### The browser page
 
-One HTML file with the engine, the code, a font and an example inside. It opens with the v1 answers as an example and reads a CSV file as `verdict` does. One line shows the range of the true change next to the bar. How it narrowed and the table of odds from `plan` are folded away below. It cannot call models or read a check's folder.
+One HTML file with the engine, the code, a font and an example inside. It is for people who know no statistics: set a limit, mark who got each question right, read the answer. It opens with the v1 answers as an example. One line shows the range of the true change next to the limit. The report of `verdict`, how the range narrowed and the table of odds from `plan` are folded away below. It cannot call models or read a check's folder.
 
 - **Bindings:** `crates/web` passes plain lists of numbers, so it needs no `wasm-bindgen` and no extra packages.
+- **Plain words:** the page says "limit" for the bar and "Too early to tell" for not enough data yet. Votes, topics and points appear only under "The exact figures".
+- **Marking by hand** writes the same text as a CSV file, in the order of the taps, so there is one copy of the results and one way to read them.
 - **Written twice:** reading the file, the under-half guard and the wording exist in both Python and JavaScript. The tests hold the two together.
 - **Private:** its content security policy allows no connection at all.
 - **Speed:** browsers run it on one core, so a forecast takes a second or two. The work happens in the background, and the verdict appears first.

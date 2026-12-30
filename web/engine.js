@@ -307,11 +307,19 @@ function work(core, job, send) {
   const decision = decide(core, job.bar, topics);
   const { verdict, reading } = decision;
   const settled = Boolean(reading.settledAt);
-  send({ verdict, settled, lines: explain(decision, job.bar, job.old, null) });
+  const { heldBack, before, after, counted } = decision;
+  const pairs = counted.flatMap((topic) => topic.old.map((score, i) => [score, topic.new[i]]));
+  send({
+    verdict, settled, heldBack, before, after,
+    questions: pairs.length,
+    later: topics.slice(counted.length).flatMap((topic) => topic.old).length,
+    passFail: pairs.flat().every((score) => score === 0 || score === 1),
+    lines: explain(decision, job.bar, job.old, null),
+  });
   send({ history: history(core, job.bar, votes, reading.settledAt || votes.length) });
   if (!settled) {
     const { chances, evenChanceAt } = core.forecast(job.bar, votes);
-    send({ ahead: { chances, even: evenText(evenChanceAt) } });
+    send({ ahead: { chances, evenAt: evenChanceAt === null ? null : rounded(evenChanceAt) } });
   }
 }
 

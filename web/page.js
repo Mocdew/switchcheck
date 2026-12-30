@@ -50,9 +50,9 @@ function say(id, problem) {
 function readBar() {
   const size = find("size").valueAsNumber;
   const worse = find("direction").value === "-1";
-  find("by").textContent = `The new model ${worse ? "can be up to" : "must be at least"}`;
+  find("by").textContent = `In 100 questions, the new AI ${worse ? "can get up to" : "must get at least"}`;
   const fine = size >= 0 && size < 100;
-  say("bar-problem", fine ? "" : "the bar must be a number from 0 to 99");
+  say("bar-problem", fine ? "" : "the limit must be a number from 0 to 99");
   if (!fine) return null;
   return size === 0 ? 0 : (worse ? -size : size) / 100;
 }
@@ -71,6 +71,7 @@ function readScores() {
   if (first && first !== start) [start, barsSeen] = [first, new Set()];
   find("columns").hidden = true;
   say("problem", "");
+  showMarks();
   if (text.trim()) {
     try {
       const read = parseTable(text);
@@ -111,7 +112,44 @@ function offerColumns(read) {
 async function readFile(file) {
   if (!file) return;
   find("scores").value = await file.text();
+  unsaved = false;
   readScores();
+}
+
+// Marking by hand writes the same text as a file would hold, so there is one copy of the results.
+const MARKS = "old,new";
+let unsaved = false;
+
+/** The marks as lines like "1,0", or null if the text did not come from marking. */
+function readMarks() {
+  const [first, ...marks] = find("scores").value.trim().split(/\r?\n/);
+  if (!first) return [];
+  return first === MARKS && marks.every((mark) => /^[01],[01]$/.test(mark)) ? marks : null;
+}
+
+function showMarks() {
+  const marks = readMarks();
+  find("marking").hidden = !marks;
+  find("clear").hidden = Boolean(marks);
+  find("next").textContent = marks
+    ? `Question ${commas(marks.length + 1)}: who got it right?`
+    : "Your results";
+  if (!marks) find("sheet").open = true;
+  find("undo").disabled = find("save").disabled = !marks?.length;
+}
+
+function writeMarks(marks) {
+  find("scores").value = marks.length ? `${[MARKS, ...marks].join("\n")}\n` : "";
+  unsaved = marks.length > 0;
+  readScores();
+}
+
+function saveMarks() {
+  const link = element("a", undefined, { download: "ai-comparison.csv" });
+  link.href = URL.createObjectURL(new Blob([find("scores").value], { type: "text/csv" }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  unsaved = false;
 }
 
 // -- 3. the answer -------------------------------------------------------------------------------
@@ -128,7 +166,7 @@ function showVerdict() {
   const isSample = !find("scores").value.trim();
   judge(null);
   if (bar === null || !(table || isSample)) {
-    showEmpty(bar === null ? "Set your bar" : "Check your scores");
+    showEmpty(bar === null ? "Set your limit" : "Check your results");
     return;
   }
   if (table) say("problem", "");
@@ -140,10 +178,10 @@ function showVerdict() {
 }
 
 /** There is no answer until the reader fixes something. */
-function showEmpty(headline = "Check your scores") {
+function showEmpty(headline = "Check your results") {
   find("result").classList.remove("busy");
   find("body").hidden = true;
-  find("steps").hidden = true;
+  find("exact").hidden = true;
   find("sample-note").hidden = true;
   showHeadline("empty", headline, "The answer shows here once that is fixed.");
 }
@@ -154,49 +192,81 @@ function showHeadline(is, headline, meaning) {
   find("meaning").textContent = meaning;
 }
 
+/** What to call the models: their column names, unless those are only "old" and "new". */
+function names({ old, fresh, isSample }) {
+  return {
+    now: isSample || old === "old" ? "your current AI" : `“${old}”`,
+    next: isSample || fresh === "new" ? "the new AI" : `“${fresh}”`,
+  };
+}
+
 function showPart(part, job) {
   if (part.verdict) {
-    const headline = { switch: "Switch", dont_switch: "Don't switch" }[part.verdict];
-    showHeadline(part.verdict, headline ?? "Not enough data yet", meaning(part, job));
+    const headline = { switch: "Yes, switch", dont_switch: "No, don’t switch" }[part.verdict];
+    const unclear = part.heldBack ? "Something looks off" : "Too early to tell";
+    showHeadline(part.verdict, headline ?? unclear, meaning(part, job));
     find("sample-note").hidden = !job.isSample;
     find("result").classList.remove("busy");
     find("body").hidden = false;
-    find("steps").hidden = false;
-    find("ahead").hidden = part.settled;
-    if (!part.settled) showChances(MORE.map(() => "…"), "Working it out");
+    find("exact").hidden = false;
+    find("ahead").hidden = find("even").hidden = part.settled;
+    if (!part.settled) showChances(null);
     if (!job.isSample) barsSeen.add(job.bar);
-    showLines(part.lines, job);
+    find("careful").hidden = job.isSample || barsSeen.size < 2;
+    find("held").hidden = !part.heldBack;
+    find("held").textContent =
+      `${capital(names(job).now)} gets fewer than half right. Two AIs that both fail can look ` +
+      "equally good, so this is no reason to switch. Check your questions and marks.";
+    showScored(part, job);
+    showLines(part.lines);
   }
   if (part.history) showHistory(part.history, job);
-  if (part.ahead) showChances(part.ahead.chances.map((chance) => percent(chance)), part.ahead.even);
+  if (part.ahead) showChances(part.ahead);
 }
 
-function meaning({ verdict, settled }, { fresh }) {
-  const name = fresh === "new" ? "the new model" : fresh;
-  if (verdict === "switch") return `These scores rule out that ${name} misses your bar.`;
-  if (verdict === "dont_switch") return `These scores rule out that ${name} clears your bar.`;
-  if (settled) return "The scores look settled, but they cannot be trusted. See “Held back” below.";
-  return `${fresh === "new" ? "The new model" : fresh} may still clear your bar or miss it.`;
+function meaning({ verdict, heldBack, questions }, job) {
+  const next = capital(names(job).next);
+  if (verdict === "switch") return `${next} meets your limit, and this is very unlikely to be luck.`;
+  if (verdict === "dont_switch") {
+    return `${next} misses your limit, and this is very unlikely to be bad luck.`;
+  }
+  if (heldBack) return "The results can’t be trusted yet. See why below.";
+  const seen = questions === 1 ? "1 question is" : `${commas(questions)} questions are`;
+  return `${next} could still meet your limit or miss it. ${seen} not enough to be sure.`;
 }
 
-function showChances(chances, even) {
+function showScored({ before, after, questions, later, passFail, settled, heldBack }, job) {
+  const { now, next } = names(job);
+  const [first, second] = [percent(before), percent(after)];
+  const scores = passFail
+    ? `got ${first} right and ${next} ${second}`
+    : `scored ${first} and ${next} ${second}`;
+  const ignored = settled && later && !heldBack ? " That settled it, so later ones do not count." : "";
+  const size = `${settled ? "the first " : ""}${count(questions, "question")}`;
+  find("scored").textContent = `In ${size}, ${now} ${scores}.${ignored}`;
+}
+
+function showChances(ahead) {
   find("chances").replaceChildren(
     ...MORE.map((extra, place) => {
       const cell = element("div");
-      cell.append(element("dt", `${commas(extra)} more`), element("dd", chances[place]));
+      const chance = ahead ? percent(ahead.chances[place]) : "…";
+      cell.append(element("dt", `${commas(extra)} more`), element("dd", chance));
       return cell;
     }),
   );
-  find("even").textContent = `${capital(even)}. Ask them on new topics.`;
+  if (!ahead) find("even").textContent = "Working out how many more you need.";
+  else if (ahead.evenAt === null) {
+    find("even").textContent = "Too close to call: even 10,000 more questions may not settle it.";
+  } else {
+    const more = count(ahead.evenAt, "more question");
+    find("even").textContent = `About ${more} would give you a 50:50 chance of a clear answer.`;
+  }
 }
 
-function showLines(lines, { isSample }) {
-  const shown = [...lines];
-  if (!isSample && barsSeen.size > 1) {
-    shown.push(["Careful", "you changed the bar after seeing a result, so the 5% limit may not hold"]);
-  }
+function showLines(lines) {
   find("lines").replaceChildren(
-    ...shown.flatMap(([label, text]) => [element("dt", label), element("dd", capital(text))]),
+    ...lines.flatMap(([label, text]) => [element("dt", label), element("dd", capital(text))]),
   );
 }
 
@@ -207,12 +277,11 @@ const capital = (text) => text[0].toUpperCase() + text.slice(1);
 let drawn = null;
 
 function showHistory(history, { bar }) {
-  const [topics, , atLeast, atMost] = history.at(-1);
+  const [, , atLeast, atMost] = history.at(-1);
   drawn = { bar, last: history.at(-1) };
   find("chart").setAttribute(
     "aria-label",
-    `After ${count(topics, "topic")}, the true change is between ${points(atLeast)} and ` +
-      `${points(atMost)} points. Your bar is ${points(bar)}.`,
+    `In every 100 questions, the new AI could be from ${gap(atLeast)} to ${gap(atMost)}. Your limit is ${gap(bar)}.`,
   );
   find("history").replaceChildren(
     ...history.map(([size, ...changes]) => {
@@ -232,30 +301,32 @@ function shape(name, attributes, text) {
   return made;
 }
 
-/** The lowest and highest change to show, in points, and the step between grid lines. */
-/** One line: the range of the true change, the average in it, and the bar it must clear. */
+/** A change in whole right answers per 100, in words. */
+function gap(change) {
+  const size = Math.round(Math.abs(100 * change));
+  return size ? `${size} ${change < 0 ? "worse" : "better"}` : "the same";
+}
+
+/** One line: the range of the true change, and the limit it must clear. */
 function draw() {
   const width = find("chart").getBoundingClientRect().width;
   if (!drawn || !width) return;
-  const { bar, last: [, change, atLeast, atMost] } = drawn;
+  const { bar, last: [, , atLeast, atMost] } = drawn;
   const [low, high] = [Math.min(atLeast, bar), Math.max(atMost, bar)];
-  const margin = 56; // Room for the numbers at both ends
+  const margin = 64; // Room for the words at both ends
   const x = (share) => margin + ((share - low) / (high - low)) * (width - 2 * margin);
   const y = 44;
   const line = (attributes) => shape("line", attributes);
-  const label = (at, down, words, anchor) =>
+  const label = (at, down, words, anchor = "middle") =>
     shape("text", { x: at, y: down, "text-anchor": anchor }, words);
-  const near = x(atMost) - x(atLeast) < 60; // Then the numbers go outward, clear of each other
+  const near = x(atMost) - x(atLeast) < 76; // Then the words go outward, clear of each other
   find("chart").replaceChildren(
     line({ x1: 4, x2: width - 4, y1: y, y2: y, stroke: "var(--line)", "stroke-width": 2 }),
     line({ x1: x(atLeast), x2: x(atMost), y1: y, y2: y, stroke: "var(--tone)", "stroke-width": 12 }),
     line({ x1: x(bar), x2: x(bar), y1: y - 16, y2: y + 16, stroke: "var(--ink)", "stroke-width": 2 }),
-    shape("circle", {
-      cx: x(change), cy: y, r: 3, fill: "var(--paper)",
-    }),
-    label(x(bar), 16, `Your bar ${points(bar)}`, "middle"),
-    label(x(atLeast), 82, points(atLeast), near ? "end" : "middle"),
-    label(x(atMost), 82, points(atMost), near ? "start" : "middle"),
+    label(x(bar), 16, "Your limit"),
+    label(x(atLeast), 82, gap(atLeast), near ? "end" : "middle"),
+    label(x(atMost), 82, gap(atMost), near ? "start" : "middle"),
   );
 }
 
@@ -279,7 +350,7 @@ function showOdds() {
   const bars = [...new Set([...EVEN_MODELS[kind].bars, bar])].sort((a, b) => a - b);
   const head = element("tr");
   head.append(
-    element("th", "Bar", { scope: "col" }),
+    element("th", "You would accept", { scope: "col" }),
     ...SIZES.map((size) => element("th", commas(size), { scope: "col" })),
   );
   find("odds").tHead.replaceChildren(head);
@@ -297,7 +368,7 @@ function showOdds() {
   );
   find("assumed").textContent = sideBySide
     ? "Assumes that one answer is preferred on half of the questions."
-    : "Assumes that the models disagree on 1 question in 8. If they disagree more often, it takes longer.";
+    : "Assumes that only one of them is right on 1 question in 8. If that happens more often, it takes longer.";
   askOdds({ kind: "odds", bars, mix: kind });
 }
 
@@ -311,6 +382,16 @@ for (const id of ["size", "direction"]) {
 }
 for (const id of ["old", "new"]) find(id).addEventListener("change", showVerdict);
 find("kind").addEventListener("change", showOdds);
+
+for (const button of document.querySelectorAll("[data-mark]")) {
+  button.addEventListener("click", () => writeMarks([...readMarks(), button.dataset.mark]));
+}
+find("undo").addEventListener("click", () => writeMarks(readMarks().slice(0, -1)));
+find("save").addEventListener("click", saveMarks);
+find("clear").addEventListener("click", () => writeMarks([]));
+window.addEventListener("beforeunload", (event) => {
+  if (unsaved) event.preventDefault();
+});
 
 let typing;
 find("scores").addEventListener("input", () => {
@@ -337,14 +418,6 @@ find("file").addEventListener("change", () => {
   readFile(find("file").files[0]);
   find("file").value = ""; // So that the same file can be read again after a change
 });
-find("example").addEventListener("click", () => {
-  find("scores").value = find("sample").textContent;
-  readScores();
-  find("old").value = SAMPLE.old;
-  find("new").value = SAMPLE.new;
-  showVerdict();
-});
-
 new ResizeObserver(draw).observe(find("chart"));
 
 showOdds();

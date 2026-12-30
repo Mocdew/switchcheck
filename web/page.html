@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- The browser itself keeps this page from sending anything anywhere. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
-<meta name="description" content="Paste the scores of two models and see if they are enough to decide.">
-<title>Should you switch models?</title>
+<meta name="description" content="Mark which of two AIs answered each question right, and see if it is safe to switch.">
+<title>Should you switch to the new AI?</title>
 <style>
 /* Geist, by Vercel and basement.studio, under the SIL Open Font License 1.1: scripts.sil.org/OFL */
 @font-face { font-family: Geist; font-weight: 100 900; src: url("data:font/woff2;base64,{{font}}") format("woff2"); }
@@ -36,6 +36,7 @@ header p { font-size: 1.0625rem; }
 section { display: grid; gap: 14px; margin-top: 40px; }
 
 input, select, textarea, button {
+  min-height: 44px;
   font: inherit; color: inherit; background: var(--paper); max-width: 100%;
   border: 1px solid var(--edge); border-radius: 10px; padding: 9px 14px;
   transition: background-color 150ms, border-color 150ms;
@@ -44,6 +45,9 @@ input:hover, select:hover, textarea:hover { border-color: var(--ink); }
 button { cursor: pointer; font-weight: 500; border-color: transparent; background: var(--soft); }
 button:hover { background: var(--line); }
 button:active { border-color: var(--edge); }
+button:disabled { opacity: 0.5; cursor: default; }
+.quiet { background: none; padding: 9px 0; margin-right: 14px; color: var(--muted); }
+.quiet:hover { background: none; color: var(--ink); }
 fieldset { border: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 #size { width: 84px; }
 textarea {
@@ -51,6 +55,8 @@ textarea {
   font: 0.875rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 ::placeholder { color: var(--muted); opacity: 1; }
+.marks { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.marks button { padding: 14px 8px; line-height: 1.3; }
 textarea.over { border-color: var(--open); outline: 2px solid var(--open); }
 .row { display: flex; flex-wrap: wrap; gap: 10px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
@@ -65,9 +71,9 @@ textarea.over { border-color: var(--open); outline: 2px solid var(--open); }
 #verdict { display: grid; gap: 6px; }
 #headline { display: flex; align-items: center; gap: 14px; font-size: 2rem; line-height: 1.2; letter-spacing: -0.03em; }
 #headline::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--tone); flex: none; }
-#body { display: grid; gap: 32px; transition: opacity 150ms; }
+#body { display: grid; gap: 18px; transition: opacity 150ms; }
 .busy #body { opacity: 0.45; }
-#chart { display: block; width: 100%; height: 88px; margin-top: 14px; }
+#chart { display: block; width: 100%; height: 88px; }
 #chart text { fill: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 #chances { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 14px 0 10px; }
 #chances dt { color: var(--muted); font-size: 0.9375rem; }
@@ -79,6 +85,9 @@ textarea.over { border-color: var(--open); outline: 2px solid var(--open); }
 /* What most readers can skip */
 .more { margin-top: 52px; border-bottom: 1px solid var(--line); }
 details { border-top: 1px solid var(--line); }
+#sheet { border: 0; }
+#sheet summary { padding: 0; }
+#sheet .inside { padding: 16px 0 0; }
 summary { cursor: pointer; padding: 16px 0; font-weight: 500; }
 summary:hover { color: var(--muted); }
 .inside { display: grid; gap: 16px; padding: 2px 0 26px; }
@@ -95,6 +104,7 @@ tr.yours > * { font-weight: 600; }
   main { padding: 40px 20px 64px; }
   h1 { font-size: 1.875rem; }
   #headline { font-size: 1.625rem; }
+  .marks { grid-template-columns: 1fr 1fr; }
   #chances { grid-template-columns: 1fr 1fr; }
   #lines { grid-template-columns: minmax(0, 1fr); gap: 0; }
   #lines dd { margin-bottom: 12px; }
@@ -106,86 +116,100 @@ tr.yours > * { font-weight: 600; }
 <body>
 <main>
   <header>
-    <h1>Should you switch models?</h1>
-    <p class="muted">Paste the scores of both models on the same questions, and see if they are enough to decide. Your scores never leave this browser.</p>
+    <h1>Should you switch to the new AI?</h1>
+    <p class="muted">Ask both AIs the same questions and mark who gets each one right. Your marks never leave this browser.</p>
   </header>
 
   <section>
-    <h2>Your bar</h2>
+    <h2>Your limit</h2>
     <fieldset>
-      <legend hidden>How good the new model must be</legend>
-      <label for="size" id="by">The new model can be up to</label>
+      <legend hidden>How good the new AI must be</legend>
+      <label for="size" id="by">In 100 questions, the new AI can get up to</label>
       <input id="size" type="number" inputmode="decimal" min="0" max="99" step="0.5" value="5">
-      <select id="direction" aria-label="Points worse or better">
-        <option value="-1">points worse</option>
-        <option value="1">points better</option>
+      <select id="direction" aria-label="Fewer or more right answers">
+        <option value="-1">fewer right</option>
+        <option value="1">more right</option>
       </select>
     </fieldset>
     <p id="bar-problem" class="problem" role="alert" hidden></p>
-    <p class="muted small">Choose it before you look at your results. A point is one question in 100.</p>
+    <p class="muted small">Choose it before you start marking.</p>
   </section>
 
   <section>
-    <h2>Your scores</h2>
-    <textarea id="scores" spellcheck="false" autocomplete="off" aria-label="Scores as CSV" placeholder="old,new,group&#10;1,1,returns-policy&#10;1,0,returns-policy&#10;0,1,shipping"></textarea>
-    <div id="columns" class="pair" hidden>
-      <label>Model you use now <select id="old"></select></label>
-      <label>New model <select id="new"></select></label>
+    <h2 id="next" aria-live="polite">Question 1: who got it right?</h2>
+    <div id="marking">
+      <div class="marks">
+        <button type="button" data-mark="1,1">Both</button>
+        <button type="button" data-mark="1,0">Only my AI</button>
+        <button type="button" data-mark="0,1">Only the new AI</button>
+        <button type="button" data-mark="0,0">Neither</button>
+      </div>
+      <button id="undo" class="quiet small" type="button" disabled>Undo</button>
+      <button id="save" class="quiet small" type="button" disabled>Save to a file</button>
     </div>
+    <details id="sheet">
+      <summary>Use a file instead</summary>
+      <div class="inside">
+        <p class="muted small">Open marks you saved, or a spreadsheet saved as CSV: one row per question, in the order you asked, with 1 for right and 0 for wrong.</p>
+        <div class="row">
+          <button id="choose" type="button">Open a file</button>
+          <input id="file" type="file" accept=".csv,text/csv,text/plain" hidden>
+          <button id="clear" type="button" hidden>Clear</button>
+        </div>
+        <textarea id="scores" spellcheck="false" autocomplete="off" aria-label="Your results, as CSV" placeholder="old,new&#10;1,1&#10;1,0&#10;0,1"></textarea>
+        <div id="columns" class="pair" hidden>
+          <label>Your current AI <select id="old"></select></label>
+          <label>The new AI <select id="new"></select></label>
+        </div>
+      </div>
+    </details>
     <p id="problem" class="problem" role="alert" hidden></p>
-    <div class="row">
-      <button id="choose" type="button">Choose a file</button>
-      <input id="file" type="file" accept=".csv,text/csv,text/plain" hidden>
-      <button id="example" type="button">Fill in the example</button>
-    </div>
-    <p class="muted small">CSV, one question per row, in the order you asked them. Scores go from 0 to 1. Rows with the same <code>group</code> share one vote.</p>
   </section>
 
   <section id="result" aria-label="The answer" data-is="empty">
     <div id="verdict" aria-live="polite">
-      <p id="sample-note" class="muted small" hidden>Example, until you add your scores</p>
+      <p id="sample-note" class="muted small" hidden>Example, until you mark your first question</p>
       <h2 id="headline">Working it out</h2>
       <p id="meaning" class="muted"></p>
     </div>
     <div id="body" hidden>
-      <div>
-        <h2>Where the true change can be, in points</h2>
-        <svg id="chart" role="img"></svg>
-      </div>
-      <div id="ahead" hidden>
-        <h2>Chance of an answer if you ask more</h2>
-        <dl id="chances"></dl>
-        <p id="even" class="muted small"></p>
-      </div>
-      <dl id="lines" class="small"></dl>
+      <p id="held" class="problem" hidden></p>
+      <p id="careful" class="problem" hidden>You changed your limit after seeing a result, which makes a wrong answer more likely.</p>
+      <svg id="chart" role="img"></svg>
+      <p id="scored"></p>
+      <p id="even" hidden></p>
     </div>
   </section>
 
   <div class="more">
-    <details id="steps">
-      <summary>How the range narrowed</summary>
-      <div class="inside"><div class="tall"><table>
-        <thead><tr><th scope="col">Topics</th><th scope="col">Average</th><th scope="col">At least</th><th scope="col">At most</th></tr></thead>
-        <tbody id="history"></tbody>
-      </table></div></div>
-    </details>
     <details>
-      <summary>How many questions it takes</summary>
+      <summary>Can I trust the answer?</summary>
+      <div class="inside muted small">
+        <p>A wrong “switch” and a wrong “don’t switch” each have a chance of at most 5 in 100, however often you look. That holds if you choose your limit first, mark correctly, keep every mark, and ask what people really ask, each question about something different.</p>
+        <p>The coloured line shows where the new AI’s real result could be, compared with your current one. The answer is clear once the whole line is on one side of your limit.</p>
+      </div>
+    </details>
+    <details id="exact">
+      <summary>The exact figures</summary>
       <div class="inside">
-        <p class="muted small">The chance of an answer if both models are equally good, by number of topics.</p>
+        <dl id="lines" class="small"></dl>
+        <div id="ahead">
+          <h2>Chance of a clear answer if you ask more</h2>
+          <dl id="chances"></dl>
+        </div>
+        <h2>How the range narrowed</h2>
+        <div class="tall"><table>
+          <thead><tr><th scope="col">Topics</th><th scope="col">Average</th><th scope="col">At least</th><th scope="col">At most</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table></div>
+        <h2>How many questions it takes</h2>
+        <p class="muted small">The chance of a clear answer if both AIs are equally good, by number of topics.</p>
         <label>Scored by <select id="kind">
           <option value="scores">right or wrong</option>
           <option value="side_by_side">which answer is preferred</option>
         </select></label>
         <div><table id="odds"><thead></thead><tbody></tbody></table></div>
         <p class="muted small" id="assumed"></p>
-      </div>
-    </details>
-    <details>
-      <summary>When you can trust the answer</summary>
-      <div class="inside muted small">
-        <p>A wrong "switch" and a wrong "don't switch" each have a chance of at most 5%, however often you look. That holds if you choose the bar first, add new questions at the end and on new topics, and use questions like those your users ask.</p>
-        <p>If the model you use now scores under 50%, the answer is never "switch", because questions that both models fail look like agreement.</p>
       </div>
     </details>
   </div>
